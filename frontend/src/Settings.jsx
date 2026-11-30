@@ -2115,7 +2115,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
                   const preset = { id, name: gradient ? "Custom Gradient" : "Custom Palette", colors, scoreColors, ...(gradient ? { mode: "gradient", stops: [colors.ap, colors.f] } : {}) };
                   return { ...current, gradeScale: id, gradeScalePresets: [...(current.gradeScalePresets || []), preset] };
                 });
-              }}><span className="add-custom-grade-scale-plus" aria-hidden="true" /><span className="palette-create-label">Add<br />{label}</span></button>)}
+              }}><span className="add-custom-grade-scale-plus" aria-hidden="true" /><span className="palette-create-label">Custom<br />{label}</span></button>)}
             </div>}
           </ColorPresetGrid>
           <div className={`custom-grade-scale ${colorAppearance.gradeScale === "custom" || savedGradeScalePresets.some((preset) => preset.id === colorAppearance.gradeScale) ? "active" : ""}`}>
@@ -2275,7 +2275,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
             }}
           >
             <span className="add-custom-grade-scale-plus" aria-hidden="true" />
-            <span className="add-custom-grade-scale-label"><strong>Add Theme</strong></span>
+            <span className="add-custom-grade-scale-label"><strong>Custom Theme</strong></span>
           </button>}
         </ColorPresetGrid>
         <div className={`theme-colors ${colorAppearance.themeScale === "custom" || (colorAppearance.themePresets || []).some((preset) => preset.id === colorAppearance.themeScale) ? "active" : ""}`}>

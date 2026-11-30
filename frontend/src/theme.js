@@ -208,7 +208,7 @@ export const GRADE_SCALES = [
   },
   {
     id: "forest",
-    name: "Forest",
+    name: "Forest Gradient",
     description: "Emerald highs flowing through moss, amber, and earth",
     mode: "gradient",
     stops: ["#86efac", "#4ade80", "#facc15", "#5a4630"],
