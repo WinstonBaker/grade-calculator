@@ -10340,7 +10340,7 @@ tbody tr {
 .saved-theme-name-placeholder { visibility: hidden; }
 .saved-theme-option > .palette-name-field { position: absolute; top: 12px; left: 14px; width: auto; min-width: 4em; max-width: calc(100% - 94px); padding-right: 2em; field-sizing: content; border-bottom-color: color-mix(in srgb, var(--text) 12%, transparent); z-index: 1; }
 .saved-theme-option > .palette-name-field:focus { border-bottom-color: var(--gold); }
-.palette-create-split { display: flex; padding: 0; gap: 0; }
+.palette-create-split { display: flex; padding: 0; gap: 0; overflow: hidden; }
 .palette-create-split > button { display: flex; align-items: center; justify-content: center; gap: 6px; flex: 1 1 50%; align-self: stretch; min-width: 0; padding: 8px 5px; border: 0; background: transparent; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
 .add-custom-grade-scale-label, .palette-create-label { font-size: 0.9rem; font-weight: 600; }
 .palette-create-split > button + button { border-left: 1px solid var(--line); }
@@ -10356,3 +10356,11 @@ tbody tr {
 .palette-add-color:nth-child(n) { width: 100%; }
 .palette-size-controls:has(button:only-child) { align-self: end; justify-self: center; width: 48px; max-width: 100%; height: 25px; min-height: 25px; }
 .palette-size-controls:has(button:only-child) button { display: flex; align-items: center; justify-content: center; }
+.grade-scale-options { position: relative; border: 0; }
+.grade-scale-options::after { content: ""; position: absolute; right: 0; bottom: 0; height: var(--empty-grid-edge-height, 0px); border-right: 1px solid var(--line); pointer-events: none; }
+.grade-scale-options > .grade-scale-option { box-shadow: none; }
+.grade-scale-options > .saved-theme-option::after, .grade-scale-options > .add-custom-grade-scale::after { display: none; }
+.gradient-read-only .gradient-stop, .gradient-read-only .gradient-stop input[type="color"], .gradient-read-only .gradient-marker { cursor: default; }
+.gradient-read-only .gradient-stop input[type="color"] { opacity: 1; }
+.gradient-stop-placeholder { width: 48px; height: 25px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 8px 8px; }
+.gradient-read-only .gradient-marker:disabled { opacity: 1; }

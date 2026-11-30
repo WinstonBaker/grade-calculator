@@ -1,3 +1,5 @@
+import { GRADE_SCALES } from "./theme.js";
+
 const headers = { "Content-Type": "application/json" };
 const responseCache = new Map();
 const inFlightGets = new Map();
@@ -403,7 +405,7 @@ export function setGradePaletteMapping(rows, appearance) {
   const custom = appearance?.gradeScale === "custom"
     || (appearance?.gradeScalePresets || []).some((preset) => preset.id === appearance?.gradeScale);
   const sequential = custom || letters.some((letter) => !/^[ABCDF][+-]?$/.test(letter));
-  const selectedPreset = (appearance?.gradeScalePresets || []).find((preset) => preset.id === appearance?.gradeScale);
+  const selectedPreset = (appearance?.gradeScalePresets || []).find((preset) => preset.id === appearance?.gradeScale) || GRADE_SCALES.find((preset) => preset.id === appearance?.gradeScale);
   const selectedColors = appearance?.gradeScale === "custom" ? appearance?.customGradeColors : selectedPreset?.colors;
   const availableKeys = custom ? PALETTE_SLOT_KEYS.filter((key, index) => index < 13 || selectedColors?.[key]) : PALETTE_SLOT_KEYS.slice(0, 13);
   gradePaletteMapping = selectedPreset?.mode === "gradient"

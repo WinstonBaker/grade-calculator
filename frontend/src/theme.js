@@ -210,6 +210,9 @@ export const GRADE_SCALES = [
     id: "forest",
     name: "Forest",
     description: "Emerald highs flowing through moss, amber, and earth",
+    mode: "gradient",
+    stops: ["#86efac", "#4ade80", "#facc15", "#5a4630"],
+    scoreColors: { positive: "gradient-pos-0", negative: "gradient-pos-950" },
     colors: {
       ap: "#86efac",
       a: "#4ade80",
@@ -411,7 +414,7 @@ export function getActiveGradeColors(appearance = {}, gradeCount = 13) {
   const userPresets = normalizeGradeScalePresets(appearance.gradeScalePresets);
   const scaleId = resolveGradeScaleId(appearance.gradeScale, userPresets);
   if (scaleId === "custom") return normalizeGradeColors(appearance.customGradeColors);
-  const preset = userPresets.find((item) => item.id === scaleId);
+  const preset = userPresets.find((item) => item.id === scaleId) || GRADE_SCALES.find((item) => item.id === scaleId);
   if (preset?.mode === "gradient") {
     const count = Math.max(1, Math.min(500, Number(gradeCount) || 13));
     const colors = {};
@@ -428,7 +431,7 @@ export function getActiveGradeColors(appearance = {}, gradeCount = 13) {
 export function getScoreColorKeys(appearance = {}) {
   const id = appearance.gradeScale || DEFAULT_GRADE_SCALE;
   if (id === "custom") return normalizeScoreColors(appearance.customScoreColors);
-  const preset = normalizeGradeScalePresets(appearance.gradeScalePresets).find((item) => item.id === id);
+  const preset = normalizeGradeScalePresets(appearance.gradeScalePresets).find((item) => item.id === id) || GRADE_SCALES.find((item) => item.id === id && item.mode === "gradient");
   return preset ? normalizeScoreColors(preset.scoreColors) : { positive: "ap", negative: id === "classic" ? "bm" : "f" };
 }
 
@@ -548,7 +551,7 @@ function applyGradeScale({ gradeScale, customGradeColors, customScoreColors, gra
   const colors = getActiveGradeColors({ gradeScale, customGradeColors, gradeScalePresets: userPresets }, gradeCount);
   const scoreColors = getScoreColorKeys({ gradeScale, customScoreColors, gradeScalePresets: userPresets });
   const root = document.documentElement;
-  const gradient = userPresets.find((preset) => preset.id === scaleId && preset.mode === "gradient");
+  const gradient = [...userPresets, ...GRADE_SCALES].find((preset) => preset.id === scaleId && preset.mode === "gradient");
   const count = Math.max(1, Number(gradeCount) || 13);
   root.style.setProperty("--score-positive", gradient ? gradientColor(gradient.stops, gradientScorePosition(scoreColors.positive, count, 0)) : colors[scoreColors.positive] || colors.ap);
   const lastGradientColor = colors[`gradient-${Math.max(1, Number(gradeCount) || 13)}`];

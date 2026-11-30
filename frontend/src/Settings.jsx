@@ -1111,6 +1111,46 @@ function FlaggingSettings({ appearance, onAppearanceChange }) {
   );
 }
 
+function ColorPresetGrid({ children }) {
+  const gridRef = useRef(null);
+  useEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return undefined;
+    let frame;
+    const drawEdges = () => {
+      const cells = [...grid.children].map((element) => ({ element, rect: element.getBoundingClientRect(), custom: element.classList.contains("saved-theme-option") || element.classList.contains("add-custom-grade-scale") }));
+      const near = (a, b) => Math.abs(a - b) < 2;
+      const top = Math.min(...cells.map(({ rect }) => rect.top));
+      const left = Math.min(...cells.map(({ rect }) => rect.left));
+      const gridRect = grid.getBoundingClientRect();
+      const lastRowTop = Math.max(...cells.map(({ rect }) => rect.top));
+      const lastRow = cells.filter(({ rect }) => near(rect.top, lastRowTop));
+      const lastRowRight = Math.max(...lastRow.map(({ rect }) => rect.right));
+      grid.style.setProperty("--empty-grid-edge-height", lastRowRight < gridRect.right - 2 ? `${gridRect.bottom - lastRowTop}px` : "0px");
+      for (const cell of cells) {
+        const right = cells.find((other) => near(other.rect.left, cell.rect.right) && near(other.rect.top, cell.rect.top));
+        const below = cells.find((other) => near(other.rect.top, cell.rect.bottom) && near(other.rect.left, cell.rect.left));
+        const edge = (dashed) => `1px ${dashed ? "dashed" : "solid"} var(--line)`;
+        cell.element.style.borderTop = near(cell.rect.top, top) ? edge(false) : "0";
+        cell.element.style.borderLeft = near(cell.rect.left, left) ? edge(false) : "0";
+        cell.element.style.borderRight = edge(!near(cell.rect.right, gridRect.right) && (cell.custom || right?.custom));
+        cell.element.style.borderBottom = edge(cell.custom || below?.custom);
+        cell.element.style.borderTopLeftRadius = near(cell.rect.top, top) && near(cell.rect.left, left) ? "10px" : "0";
+        cell.element.style.borderTopRightRadius = near(cell.rect.top, top) && near(cell.rect.right, gridRect.right) ? "10px" : "0";
+        cell.element.style.borderBottomRightRadius = cell.element.classList.contains("add-custom-grade-scale") && cell.rect.right < gridRect.right - 2 ? "10px" : "0";
+      }
+    };
+    const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(drawEdges); };
+    const resize = new ResizeObserver(schedule);
+    const mutation = new MutationObserver(schedule);
+    resize.observe(grid);
+    mutation.observe(grid, { childList: true });
+    schedule();
+    return () => { cancelAnimationFrame(frame); resize.disconnect(); mutation.disconnect(); };
+  }, []);
+  return <div className="grade-scale-options" ref={gridRef}>{children}</div>;
+}
+
 function PaletteNameField({ name, onRename, label = "Palette name", autoFocus = false }) {
   const [draft, setDraft] = useState(name);
   const cancelled = useRef(false);
@@ -1128,7 +1168,7 @@ function swatchPencilColor(color) {
   return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2] > 0.179 ? "#000" : "#fff";
 }
 
-function GradientPaletteEditor({ stops, letters, onStopsChange, scoreColors, onScoreChange }) {
+function GradientPaletteEditor({ stops, letters, onStopsChange, scoreColors, onScoreChange, readOnly = false }) {
   const draggedStop = useRef(null);
   const scoreTrack = useRef(null);
   const markerPosition = useRef(null);
@@ -1166,30 +1206,30 @@ function GradientPaletteEditor({ stops, letters, onStopsChange, scoreColors, onS
     markerPosition.current = null;
     setActiveMarker(null);
   };
-  return <div className="gradient-palette-editor">
+  return <div className={`gradient-palette-editor${readOnly ? " gradient-read-only" : ""}`}>
     <div className="gradient-stops">
       {stops.map((color, index) => <div className={`gradient-stop${dropTarget === index ? " gradient-stop-drop-target" : ""}`} key={index}
-        draggable
+        draggable={!readOnly}
         onDragStart={(event) => { draggedStop.current = index; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", String(index)); }}
         onDragOver={(event) => { if (draggedStop.current === null) return; event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDropTarget(index); }}
         onDrop={(event) => { event.preventDefault(); moveStop(draggedStop.current, index); draggedStop.current = null; setDropTarget(null); }}
         onDragEnd={() => { draggedStop.current = null; setDropTarget(null); }}>
-        <label className="editable-color-swatch"><input type="color" value={color} onChange={(event) => changeStop(index, event.target.value)} aria-label={`Gradient color ${index + 1}`} /><span className="pencil-icon swatch-edit-icon" style={{ color: swatchPencilColor(color) }} aria-hidden="true">✎</span><span className="gradient-stop-grip" style={{ color: swatchPencilColor(color) }} aria-hidden="true">⠿</span></label>
-        <button className="btn small gradient-stop-remove" type="button" disabled={stops.length <= 2} onClick={() => onStopsChange(stops.filter((_, i) => i !== index))} aria-label={`Remove color ${index + 1}`}>{stops.length > 2 ? "×" : ""}</button>
+        <label className="editable-color-swatch"><input type="color" value={color} disabled={readOnly} onChange={(event) => changeStop(index, event.target.value)} aria-label={`Gradient color ${index + 1}`} />{!readOnly && <><span className="pencil-icon swatch-edit-icon" style={{ color: swatchPencilColor(color) }} aria-hidden="true">✎</span><span className="gradient-stop-grip" style={{ color: swatchPencilColor(color) }} aria-hidden="true">⠿</span></>}</label>
+        {readOnly ? <span className="gradient-stop-placeholder" aria-hidden="true" /> : <button className="btn small gradient-stop-remove" type="button" disabled={stops.length <= 2} onClick={() => onStopsChange(stops.filter((_, i) => i !== index))} aria-label={`Remove color ${index + 1}`}>{stops.length > 2 ? "×" : ""}</button>}
       </div>)}
-      {stops.length < 13 && <button className="btn small" type="button" onClick={() => { const next = [...stops]; next.splice(next.length - 1, 0, gradientColor(stops, 0.5)); onStopsChange(next); }}>Add</button>}
+      {!readOnly && stops.length < 13 && <button className="btn small" type="button" onClick={() => { const next = [...stops]; next.splice(next.length - 1, 0, gradientColor(stops, 0.5)); onStopsChange(next); }}>Add</button>}
     </div>
     <div className="gradient-preview-scroll"><div className="gradient-preview" style={{ minWidth: Math.max(280, Math.max(0, labels.length - 1) * 36 + 32) }}>
       <div className="gradient-band" style={{ background: `linear-gradient(90deg in oklch, ${stops.join(", ")})` }} />
       <div className="gradient-ticks">{labels.map((letter, index) => <div className="gradient-tick" key={index} style={{ left: `${labels.length > 1 ? index / (labels.length - 1) * 100 : 0}%` }}><span>{letter}</span></div>)}</div>
-      {onScoreChange && <div className="gradient-marker-track" ref={scoreTrack}>
+      {(onScoreChange || readOnly) && <div className="gradient-marker-track" ref={scoreTrack}>
         {[["positive", "+"], ["negative", "−"]].map(([kind, symbol]) => {
           const position = gradientScorePosition(scoreColors?.[kind], labels.length, kind === "positive" ? 0 : 1);
           const color = gradientColor(stops, position);
           const rgb = [1, 3, 5].map((index) => parseInt(color.slice(index, index + 2), 16));
           const textColor = (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114) / 1000 > 150 ? "#161616" : "#fff";
           return <div className="gradient-marker-position" key={kind} style={{ left: `${position * 100}%`, zIndex: activeMarker === kind ? 2 : 1 }}>
-            <button type="button" className="gradient-marker" role="slider" aria-label={`${kind === "positive" ? "Positive" : "Negative"} color position`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(position * 100)} aria-valuetext={color} style={{ background: color, color: textColor }}
+            <button type="button" className="gradient-marker" disabled={readOnly} role="slider" aria-label={`${kind === "positive" ? "Positive" : "Negative"} color position`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(position * 100)} aria-valuetext={color} style={{ background: color, color: textColor }}
               onPointerDown={(event) => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); setActiveMarker(kind); updateMarker(kind, event.clientX); }}
               onPointerMove={(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) updateMarker(kind, event.clientX); }}
               onPointerUp={() => finishMarker(kind)} onPointerCancel={() => finishMarker(kind)} onFocus={() => setActiveMarker(kind)} onBlur={() => finishMarker(kind)}
@@ -1810,7 +1850,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
   const paletteLetters = [...defaultRowsForPalette].sort((a, b) => Number(b.min_percent) - Number(a.min_percent)).map((row) => String(row.letter || "").trim());
   const paletteColors = getActiveGradeColors(colorAppearance, paletteLetters.length);
   const paletteKeys = PALETTE_COLOR_KEYS.filter((key) => Object.hasOwn(paletteColors, key));
-  const selectedGradientPreset = savedGradeScalePresets.find((preset) => preset.id === colorAppearance.gradeScale && preset.mode === "gradient");
+  const selectedGradientPreset = [...savedGradeScalePresets, ...GRADE_SCALES].find((preset) => preset.id === colorAppearance.gradeScale && preset.mode === "gradient");
   const targetLetters = (data.default_scale || [])
     .filter((row) => row.letter !== "F")
     .map((row) => row.letter);
@@ -1988,7 +2028,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
         <div className="grade-scale-picker">
           <h3 className="appearance-section-heading grade-colors-heading">Grade Color Scale</h3>
           <p className="muted settings-note appearance-section-subtitle">Choose colors for each letter grade and a pair of colors from the palette to represent positive (+) and negative (−) things throughout the gradebook.</p>
-          <div className="grade-scale-options">
+          <ColorPresetGrid>
             {GRADE_SCALES.map((scale) => {
               const selected = colorAppearance.gradeScale === scale.id;
               return (
@@ -2007,7 +2047,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
                       <span
                         key={letter}
                         className="grade-scale-swatch"
-                        style={{ background: scale.colors[key] }}
+                        style={{ background: getActiveGradeColors({ ...colorAppearance, gradeScale: scale.id }, 13)[key] }}
                       />
                     ))}
                   </span>
@@ -2077,14 +2117,9 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
                 });
               }}><span className="add-custom-grade-scale-plus" aria-hidden="true" /><span className="palette-create-label">Add<br />{label}</span></button>)}
             </div>}
-          </div>
+          </ColorPresetGrid>
           <div className={`custom-grade-scale ${colorAppearance.gradeScale === "custom" || savedGradeScalePresets.some((preset) => preset.id === colorAppearance.gradeScale) ? "active" : ""}`}>
-            <div className="custom-grade-scale-head">
-              <span>
-                <strong>{selectedGradientPreset ? "Gradient" : customPalette ? "Custom palette" : "Palette"}</strong>
-              </span>
-            </div>
-            {selectedGradientPreset ? <GradientPaletteEditor stops={selectedGradientPreset.stops} letters={paletteLetters} scoreColors={selectedGradientPreset.scoreColors}
+            {selectedGradientPreset ? <GradientPaletteEditor stops={selectedGradientPreset.stops} letters={paletteLetters} scoreColors={selectedGradientPreset.scoreColors} readOnly={!customPalette}
               onStopsChange={(stops) => onColorAppearanceChange((current) => ({ ...current, gradeScalePresets: current.gradeScalePresets.map((preset) => preset.id === current.gradeScale ? { ...preset, stops } : preset) }))}
               onScoreChange={(kind, key) => onColorAppearanceChange((current) => ({ ...current, gradeScalePresets: current.gradeScalePresets.map((preset) => preset.id === current.gradeScale ? { ...preset, scoreColors: { ...preset.scoreColors, [kind]: key } } : preset) }))} /> : <div className="custom-grade-colors">
               {paletteKeys.map((key, index) => {
@@ -2094,6 +2129,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
                 const standard = standardLetter.replace("−", "-");
                 const letter = sequential ? (paletteLetters[index] || "") : (paletteLetters.includes(standard) ? standardLetter : "");
                 const label = letter || `palette color ${index + 1}`;
+                const scoreKeys = getScoreColorKeys(colorAppearance);
                 return (
                   <div className={`custom-grade-color ${custom ? "" : "locked"}`} key={key}>
                     <span className="palette-grade-label">{letter || "\u00a0"}</span>
@@ -2122,7 +2158,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
                     </span>
                     <div className="palette-score-buttons" role="group" aria-label={`${label} score colors`}>
                       {[["positive", "+"], ["negative", "−"]].map(([kind, symbol]) => (
-                        <button key={kind} type="button" disabled={!custom} aria-label={`Use ${label} color for ${kind} scores`} aria-pressed={getScoreColorKeys(colorAppearance)[kind] === key} onClick={() => onColorAppearanceChange((current) => {
+                        <button key={kind} type="button" disabled={!custom} style={{ visibility: paletteColors[key]?.toLowerCase() === paletteColors[scoreKeys[kind === "positive" ? "negative" : "positive"]]?.toLowerCase() ? "hidden" : "visible" }} aria-label={`Use ${label} color for ${kind} scores`} aria-pressed={scoreKeys[kind] === key} onClick={() => onColorAppearanceChange((current) => {
                           const scoreColors = { ...getScoreColorKeys(current), [kind]: key };
                           const saved = (current.gradeScalePresets || []).some((item) => item.id === current.gradeScale);
                           return saved ? { ...current, gradeScalePresets: current.gradeScalePresets.map((item) => item.id === current.gradeScale ? { ...item, scoreColors } : item) } : { ...current, customScoreColors: scoreColors };
@@ -2144,7 +2180,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
         <h3 className="appearance-section-heading app-colors-heading">
           App Theme
         </h3>
-        <div className="grade-scale-options">
+        <ColorPresetGrid>
           {THEME_PRESETS.map((preset) => {
             const selected = colorAppearance.themeScale === preset.id;
             return (
@@ -2241,7 +2277,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
             <span className="add-custom-grade-scale-plus" aria-hidden="true" />
             <span className="add-custom-grade-scale-label"><strong>Add Theme</strong></span>
           </button>}
-        </div>
+        </ColorPresetGrid>
         <div className={`theme-colors ${colorAppearance.themeScale === "custom" || (colorAppearance.themePresets || []).some((preset) => preset.id === colorAppearance.themeScale) ? "active" : ""}`}>
           {COLOR_FIELDS.map(([key, label]) => (
             <label className="theme-color" key={key}>
