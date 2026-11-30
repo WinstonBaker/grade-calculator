@@ -2019,7 +2019,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
         <div className="colors-panel-header">
         <h2>Colors</h2>
         <label className="appearance-gradebook-selector">
-          <span>Save to Gradebook:</span>
+          <span>Save Selection to Gradebook:</span>
           <select className="select" value={selectedAppearanceBook || ""} onChange={(event) => setAppearanceBookId(event.target.value)} aria-label="Gradebook for colors">
             {gradebooks.map((book) => <option key={book.id} value={book.id}>{book.name}</option>)}
           </select>
