@@ -34,7 +34,7 @@ function unusedLetter(rows) {
   return "New";
 }
 
-export function ScaleRowsEditor({ rows, onChange, minimumPassingLetter = "C-", onMinimumPassingLetterChange, allowRemove = true }) {
+export function ScaleRowsEditor({ rows, onChange, minimumPassingLetter = "C-", onMinimumPassingLetterChange, allowRemove = true, readOnly = false }) {
   const [drafts, setDrafts] = useState({});
 
   function numericValue(index, field) {
@@ -126,14 +126,14 @@ export function ScaleRowsEditor({ rows, onChange, minimumPassingLetter = "C-", o
           ) : <span />}
         </div>
       ))}
-      <button className="btn small" type="button" style={{ marginTop: 8 }} onClick={add}>
+      {!readOnly ? <button className="btn small" type="button" style={{ marginTop: 8 }} onClick={add}>
         Add letter
-      </button>
+      </button> : null}
     </>
   );
 }
 
-export function PassFailScaleEditor({ passFail = {}, onChange, allowRemove = true }) {
+export function PassFailScaleEditor({ passFail = {}, onChange, allowRemove = true, readOnly = false }) {
   const value = {
     rows: passFail.rows?.length
       ? passFail.rows
@@ -173,7 +173,7 @@ export function PassFailScaleEditor({ passFail = {}, onChange, allowRemove = tru
             ) : <span />}
           </div>
         ))}
-        <button className="btn small" type="button" style={{ marginTop: 8 }} onClick={add}>Add letter</button>
+        {!readOnly ? <button className="btn small" type="button" style={{ marginTop: 8 }} onClick={add}>Add letter</button> : null}
       </div>
     </div>
   );

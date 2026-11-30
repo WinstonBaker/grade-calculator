@@ -41,6 +41,7 @@ PRESET_PASS_FAIL = {
 PRESET_MINIMUM_PASSING = {
     "ncsu": "C-", "unc": "C", "clemson": "D", "ecu": "D-",
     "uncw": "D-", "uncc": "D", "duke": "C-", "cofc": "C",
+    "hogwarts": "A",
 }
 
 # School GPA tables. Percent cutoffs are typical 10-point plus/minus bands;
@@ -173,6 +174,19 @@ SCALE_PRESETS: list[dict] = [
             ("F", 0.0, 0.0),
         ],
     },
+    {
+        "id": "hogwarts",
+        "name": "Hogwarts School of Witchcraft and Wizardry",
+        "description": "O.W.L. grades; fictional percentage and GPA equivalents",
+        "rows": [
+            ("O", 90.0, 4.0),
+            ("E", 80.0, 3.5),
+            ("A", 70.0, 3.0),
+            ("P", 50.0, 1.0),
+            ("D", 30.0, 0.5),
+            ("T", 0.0, 0.0),
+        ],
+    },
 ]
 
 
@@ -190,7 +204,7 @@ def preset_payload() -> list[dict]:
             "pass_fail": dict(preset.get("pass_fail", PRESET_PASS_FAIL.get(preset["id"], DEFAULT_PASS_FAIL))),
             "minimum_passing_letter": preset.get("minimum_passing_letter", PRESET_MINIMUM_PASSING.get(preset["id"], "C-")),
         }
-        for preset in SCALE_PRESETS
+        for preset in sorted(SCALE_PRESETS, key=lambda item: item["name"].casefold())
     ]
 
 

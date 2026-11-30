@@ -1,4 +1,5 @@
 import { DEFAULT_FLAGS, normalizeFlags } from "./flags.jsx";
+import { gradientColor, gradientScorePosition } from "./colorGradient.js";
 
 export const DEFAULT_COLORS = {
   primary: "#e4b86d",
@@ -105,6 +106,8 @@ export function resolveCreditTerms(appearance = {}) {
 
 /** Letter keys used by grade color styles. */
 export const GRADE_LETTER_KEYS = ["ap", "a", "am", "bp", "b", "bm", "cp", "c", "cm", "dp", "d", "dm", "f"];
+export const EXTRA_PALETTE_KEYS = Array.from({ length: 26 }, (_, index) => `extra-${index + 14}`);
+export const PALETTE_COLOR_KEYS = [...GRADE_LETTER_KEYS, ...EXTRA_PALETTE_KEYS];
 
 export const DEFAULT_CUSTOM_GRADE_COLORS = {
   ap: "#a7f3d0",
@@ -226,7 +229,7 @@ export const GRADE_SCALES = [
 ];
 
 export const DEFAULT_THEME_SCALE = "classic";
-export const MAX_CUSTOM_PRESETS = 5;
+export const MAX_CUSTOM_PRESETS = 7;
 
 export const THEME_PRESETS = [
   {
@@ -298,6 +301,7 @@ export function parseAppearance(parsed) {
     tooltips: parsed.tooltips !== false,
     gradeScale: resolveGradeScaleId(parsed.gradeScale, gradeScalePresets),
     customGradeColors: normalizeGradeColors(parsed.customGradeColors),
+    customScoreColors: normalizeScoreColors(parsed.customScoreColors),
     gradeScalePresets,
     creditLabelId: CREDIT_LABEL_OPTIONS.some((item) => item.id === parsed.creditLabelId)
       ? parsed.creditLabelId
@@ -332,6 +336,7 @@ function defaultAppearance() {
     tooltips: true,
     gradeScale: DEFAULT_GRADE_SCALE,
     customGradeColors: { ...DEFAULT_CUSTOM_GRADE_COLORS },
+    customScoreColors: { positive: "ap", negative: "f" },
     gradeScalePresets: [],
     creditLabelId: DEFAULT_CREDIT_LABEL,
     creditLabelCustom: "",
@@ -364,6 +369,7 @@ export function appearancePayload(appearance) {
     tooltips: appearance.tooltips !== false,
     gradeScale: resolveGradeScaleId(appearance.gradeScale, appearance.gradeScalePresets),
     customGradeColors: normalizeGradeColors(appearance.customGradeColors),
+    customScoreColors: normalizeScoreColors(appearance.customScoreColors),
     gradeScalePresets: normalizeGradeScalePresets(appearance.gradeScalePresets),
     creditLabelId: appearance.creditLabelId || DEFAULT_CREDIT_LABEL,
     creditLabelCustom: String(appearance.creditLabelCustom || "").trim(),
@@ -401,11 +407,29 @@ export function getGradeScale(id, userPresets = []) {
   );
 }
 
-export function getActiveGradeColors(appearance = {}) {
+export function getActiveGradeColors(appearance = {}, gradeCount = 13) {
   const userPresets = normalizeGradeScalePresets(appearance.gradeScalePresets);
   const scaleId = resolveGradeScaleId(appearance.gradeScale, userPresets);
   if (scaleId === "custom") return normalizeGradeColors(appearance.customGradeColors);
+  const preset = userPresets.find((item) => item.id === scaleId);
+  if (preset?.mode === "gradient") {
+    const count = Math.max(1, Math.min(500, Number(gradeCount) || 13));
+    const colors = {};
+    for (let index = 0; index < Math.max(13, count); index += 1) {
+      const color = gradientColor(preset.stops, count === 1 ? 0 : Math.min(index / (count - 1), 1));
+      if (index < PALETTE_COLOR_KEYS.length) colors[PALETTE_COLOR_KEYS[index]] = color;
+      if (index < count) colors[`gradient-${index + 1}`] = color;
+    }
+    return colors;
+  }
   return { ...getGradeScale(scaleId, userPresets).colors };
+}
+
+export function getScoreColorKeys(appearance = {}) {
+  const id = appearance.gradeScale || DEFAULT_GRADE_SCALE;
+  if (id === "custom") return normalizeScoreColors(appearance.customScoreColors);
+  const preset = normalizeGradeScalePresets(appearance.gradeScalePresets).find((item) => item.id === id);
+  return preset ? normalizeScoreColors(preset.scoreColors) : { positive: "ap", negative: id === "classic" ? "bm" : "f" };
 }
 
 export function getThemePreset(id, userPresets = []) {
@@ -448,13 +472,21 @@ export function appearanceFromThemePreset(preset) {
   return next;
 }
 
+export function themeTextColor(appearance) {
+  if (appearance.autoContrastText === false) return normalizeHex(appearance.textColor) || DEFAULT_COLORS.text;
+  const secondary = normalizeHex(appearance.secondary) || DEFAULT_COLORS.secondary;
+  return luminance(hexToRgb(secondary)) > 0.48 ? "#29261f" : DEFAULT_COLORS.text;
+}
+
 export function applyThemeColors({
   primary,
   secondary,
   tertiary,
   gradeScale,
   customGradeColors,
+  customScoreColors,
   gradeScalePresets,
+  gradeCount,
   autoContrastText,
   textColor,
 }) {
@@ -468,11 +500,7 @@ export function applyThemeColors({
   const lightBackground = luminance(secondaryRgb) > 0.48;
   const autoContrast = autoContrastText !== false;
   const isLight = autoContrast && lightBackground;
-  const text = autoContrast
-    ? isLight
-      ? "#29261f"
-      : DEFAULT_COLORS.text
-    : normalizeHex(textColor) || DEFAULT_COLORS.text;
+  const text = themeTextColor({ secondary: secondaryHex, autoContrastText, textColor });
   const muted = isLight
     ? mixHex(secondaryHex, "#2a261f", 0.42)
     : mixHex(secondaryHex, text, 0.55);
@@ -511,21 +539,40 @@ export function applyThemeColors({
   root.style.setProperty("--btn-on-primary", isLight ? "#1a1408" : contrastText(primaryRgb));
   root.dataset.tone = isLight ? "light" : "dark";
 
-  applyGradeScale({ gradeScale, customGradeColors, gradeScalePresets });
+  applyGradeScale({ gradeScale, customGradeColors, customScoreColors, gradeScalePresets, gradeCount });
 }
 
-function applyGradeScale({ gradeScale, customGradeColors, gradeScalePresets }) {
+function applyGradeScale({ gradeScale, customGradeColors, customScoreColors, gradeScalePresets, gradeCount }) {
   const userPresets = normalizeGradeScalePresets(gradeScalePresets);
   const scaleId = resolveGradeScaleId(gradeScale, userPresets);
-  const colors = getActiveGradeColors({ gradeScale, customGradeColors, gradeScalePresets: userPresets });
+  const colors = getActiveGradeColors({ gradeScale, customGradeColors, gradeScalePresets: userPresets }, gradeCount);
+  const scoreColors = getScoreColorKeys({ gradeScale, customScoreColors, gradeScalePresets: userPresets });
   const root = document.documentElement;
+  const gradient = userPresets.find((preset) => preset.id === scaleId && preset.mode === "gradient");
+  const count = Math.max(1, Number(gradeCount) || 13);
+  root.style.setProperty("--score-positive", gradient ? gradientColor(gradient.stops, gradientScorePosition(scoreColors.positive, count, 0)) : colors[scoreColors.positive] || colors.ap);
+  const lastGradientColor = colors[`gradient-${Math.max(1, Number(gradeCount) || 13)}`];
+  root.style.setProperty("--score-negative", gradient ? gradientColor(gradient.stops, gradientScorePosition(scoreColors.negative, count, 1)) : colors[scoreColors.negative] || lastGradientColor || colors.f);
   root.dataset.gradeScale = scaleId;
-  for (const key of GRADE_LETTER_KEYS) {
+  for (const key of PALETTE_COLOR_KEYS.filter((key) => colors[key])) {
     const hex = colors[key];
     const { r, g, b } = hexToRgb(hex);
     root.style.setProperty(`--grade-${key}`, hex);
     root.style.setProperty(`--grade-${key}-bg`, `rgba(${r}, ${g}, ${b}, 0.18)`);
+    root.style.setProperty(`--palette-slot-${key}`, hex);
   }
+  const gradientKeys = Object.keys(colors).filter((key) => /^gradient-\d+$/.test(key));
+  let style = document.getElementById("grade-gradient-slot-styles");
+  if (!style && gradientKeys.length) {
+    style = document.createElement("style");
+    style.id = "grade-gradient-slot-styles";
+    document.head.appendChild(style);
+  }
+  if (style) style.textContent = gradientKeys.map((key) => {
+    const hex = colors[key], { r, g, b } = hexToRgb(hex);
+    root.style.setProperty(`--${key.replace("gradient-", "gradient-slot-")}`, hex);
+    return `.${key.replace("gradient-", "gradient-slot-")} { color: ${hex}; } .letter.${key.replace("gradient-", "gradient-slot-")} { background: rgba(${r}, ${g}, ${b}, 0.18); }`;
+  }).join("\n");
 }
 
 function resolveGradeScaleId(id, userPresets = []) {
@@ -590,19 +637,33 @@ function normalizeGradeScalePresets(raw) {
       if (!id || !name) return null;
       if (GRADE_SCALES.some((preset) => preset.id === id) || seen.has(id)) return null;
       seen.add(id);
-      return { id, name, colors };
+      const stops = Array.isArray(item?.stops) ? item.stops.map(normalizeHex).filter(Boolean).slice(0, 13) : [];
+      return { id, name, colors, scoreColors: normalizeScoreColors(item?.scoreColors), ...(item?.mode === "gradient" && stops.length >= 2 ? { mode: "gradient", stops } : {}) };
     })
     .filter(Boolean)
     .slice(0, MAX_CUSTOM_PRESETS);
 }
 
+function normalizeScoreColors(value) {
+  return {
+    positive: PALETTE_COLOR_KEYS.includes(value?.positive) || /^gradient-(?:pos-)?\d+$/.test(value?.positive || "") ? value.positive : "ap",
+    negative: PALETTE_COLOR_KEYS.includes(value?.negative) || /^gradient-(?:pos-)?\d+$/.test(value?.negative || "") ? value.negative : "f",
+  };
+}
+
 function normalizeGradeColors(colors) {
-  return Object.fromEntries(
+  const base = Object.fromEntries(
     GRADE_LETTER_KEYS.map((key) => [
       key,
       normalizeHex(colors?.[key]) || DEFAULT_CUSTOM_GRADE_COLORS[key],
     ])
   );
+  for (const key of EXTRA_PALETTE_KEYS) {
+    const value = normalizeHex(colors?.[key]);
+    if (!value) break;
+    base[key] = value;
+  }
+  return base;
 }
 
 function normalizeHex(value) {

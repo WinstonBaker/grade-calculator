@@ -187,7 +187,9 @@ def test_meta_includes_version_and_downloads(tmp_path):
         assert body["aggregation_labels"]["average"] == "Average"
         assert body["aggregation_labels"]["points_ratio"] == "Points"
         preset_ids = {p["id"] for p in body["scale_presets"]}
-        assert preset_ids == {"ncsu", "unc", "clemson", "ecu", "uncw", "uncc", "duke", "cofc"}
+        assert preset_ids == {"ncsu", "unc", "clemson", "ecu", "uncw", "uncc", "duke", "cofc", "hogwarts"}
+        names = [preset["name"] for preset in body["scale_presets"]]
+        assert names == sorted(names, key=str.casefold)
         assert body["default_scale"][0]["letter"] == "A+"
         profiles = body["scale_profiles"]
         assert len(profiles) == 1

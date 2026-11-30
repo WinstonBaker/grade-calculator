@@ -125,11 +125,11 @@ export const api = {
       headers,
       body: JSON.stringify(typeof selection === "number" ? { scale_profile_id: selection } : selection),
     }),
-  scaleProfiles: () => req("/api/scale-profiles"),
-  createScaleProfile: (body = {}) =>
-    req("/api/scale-profiles", { method: "POST", headers, body: JSON.stringify(body) }),
-  patchScaleProfile: (id, body) =>
-    req(`/api/scale-profiles/${id}`, { method: "PATCH", headers, body: JSON.stringify(body) }),
+  scaleProfiles: (gradebookId = null) => req(`/api/scale-profiles${gradebookId ? `?gradebook_id=${encodeURIComponent(gradebookId)}` : ""}`),
+  createScaleProfile: (body = {}, gradebookId = null) =>
+    req(`/api/scale-profiles${gradebookId ? `?gradebook_id=${encodeURIComponent(gradebookId)}` : ""}`, { method: "POST", headers, body: JSON.stringify(body) }),
+  patchScaleProfile: (id, body, gradebookId = null) =>
+    req(`/api/scale-profiles/${id}${gradebookId ? `?gradebook_id=${encodeURIComponent(gradebookId)}` : ""}`, { method: "PATCH", headers, body: JSON.stringify(body) }),
   deleteScaleProfile: (id) => req(`/api/scale-profiles/${id}`, { method: "DELETE" }),
   createCategory: (body) => req("/api/categories", { method: "POST", headers, body: JSON.stringify(body) }),
   patchCategory: (id, body) => req(`/api/categories/${id}`, { method: "PATCH", headers, body: JSON.stringify(body) }),
@@ -393,10 +393,35 @@ export function scoreClass(n) {
   return "score-zero";
 }
 
+const PALETTE_SLOT_KEYS = ["ap", "a", "am", "bp", "b", "bm", "cp", "c", "cm", "dp", "d", "dm", "f", ...Array.from({ length: 26 }, (_, i) => `extra-${i + 14}`)];
+let gradePaletteMapping = new Map();
+
+export function setGradePaletteMapping(rows, appearance) {
+  const letters = (Array.isArray(rows) ? [...rows] : [])
+    .sort((a, b) => Number(b.min_percent) - Number(a.min_percent))
+    .map((row) => String(row.letter || "").trim());
+  const custom = appearance?.gradeScale === "custom"
+    || (appearance?.gradeScalePresets || []).some((preset) => preset.id === appearance?.gradeScale);
+  const sequential = custom || letters.some((letter) => !/^[ABCDF][+-]?$/.test(letter));
+  const selectedPreset = (appearance?.gradeScalePresets || []).find((preset) => preset.id === appearance?.gradeScale);
+  const selectedColors = appearance?.gradeScale === "custom" ? appearance?.customGradeColors : selectedPreset?.colors;
+  const availableKeys = custom ? PALETTE_SLOT_KEYS.filter((key, index) => index < 13 || selectedColors?.[key]) : PALETTE_SLOT_KEYS.slice(0, 13);
+  gradePaletteMapping = selectedPreset?.mode === "gradient"
+    ? new Map(letters.slice(0, 500).map((letter, index) => [letter, `gradient-slot-${index + 1}`]))
+    : sequential
+    ? new Map(letters.slice(0, availableKeys.length).map((letter, index) => [letter, `palette-slot-${availableKeys[index]}`]))
+    : new Map();
+}
+
 /** Exact letter → CSS class for the grade color scale. */
 export function letterClass(letter) {
   if (!letter) return "";
+  if (gradePaletteMapping.has(letter)) return gradePaletteMapping.get(letter);
   const map = {
+    O: "grade-ap",
+    E: "grade-a",
+    P: "grade-bm",
+    T: "grade-f",
     "A+": "grade-ap",
     A: "grade-a",
     "A-": "grade-am",

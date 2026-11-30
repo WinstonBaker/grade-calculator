@@ -1,3 +1,4 @@
+import { gradientColor, gradientScorePosition } from "./colorGradient.js";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { api, fmtGpa, letterClass } from "./api";
@@ -8,11 +9,14 @@ import {
   DEFAULT_COLORS,
   GRADE_SCALES,
   MAX_CUSTOM_PRESETS,
+  PALETTE_COLOR_KEYS,
   THEME_PRESETS,
   appearanceFromThemePreset,
   getActiveGradeColors,
+  getScoreColorKeys,
   getGradeScale,
   themePresetFromAppearance,
+  themeTextColor,
 } from "./theme";
 import { Tooltip, useCreditTerms, useShowScore } from "./creditLabel.jsx";
 import { FALLBACK_COLORS, FlagIcon, newFlagId, normalizeFlags } from "./flags.jsx";
@@ -673,7 +677,7 @@ function GradebookSetupTransfer({ gradebooks, gradebookAppearances, onImportComp
                   </div> : <p className="muted export-empty-term">Empty term</p>}
                 </details>;
               };
-              return <details className="export-tree-gradebook" key={gradebook.id} open>
+              return <details className="export-tree-gradebook" key={gradebook.id}>
                 <summary>
                   <SetupCheckbox leaves={bookLeaves} selected={selected} onToggle={toggleLeaves} label={`Select ${gradebook.name}`} />
                   <strong>{gradebook.name}</strong>
@@ -1107,11 +1111,109 @@ function FlaggingSettings({ appearance, onAppearanceChange }) {
   );
 }
 
-export default function Settings({ mode = "global", appearance, gradebookName = "", gradebookId = null, gradebooks = [], gradebookAppearances = {}, onGradebookNameChange, onGradebookOrderChange, onAddGradebook, onDeleteGradebook, onImportedGradebookSetups, academicPeriods = [], semesters = [], onAddAcademicPeriod, onDeleteAcademicPeriod, onAcademicPeriodChange, onAppearanceChange, onCreditLabelChange, onCreditLabelCustomChange, onChange }) {
+function PaletteNameField({ name, onRename, label = "Palette name", autoFocus = false }) {
+  const [draft, setDraft] = useState(name);
+  const cancelled = useRef(false);
+  const inputRef = useRef(null);
+  useEffect(() => setDraft(name), [name]);
+  useEffect(() => { if (autoFocus) { inputRef.current?.focus(); inputRef.current?.select(); } }, [autoFocus]);
+  return <input ref={inputRef} className="palette-name-field" aria-label={label} value={draft} onChange={(event) => setDraft(event.target.value)}
+    onBlur={() => { const next = draft.trim(); if (!cancelled.current && next && next !== name) onRename(next); else setDraft(name); cancelled.current = false; }}
+    onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); if (event.key === "Escape") { cancelled.current = true; event.currentTarget.blur(); } }} />;
+}
+
+function swatchPencilColor(color) {
+  const channels = [1, 3, 5].map((index) => parseInt(color.slice(index, index + 2), 16) / 255)
+    .map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2] > 0.179 ? "#000" : "#fff";
+}
+
+function GradientPaletteEditor({ stops, letters, onStopsChange, scoreColors, onScoreChange }) {
+  const draggedStop = useRef(null);
+  const scoreTrack = useRef(null);
+  const markerPosition = useRef(null);
+  const [dropTarget, setDropTarget] = useState(null);
+  const [activeMarker, setActiveMarker] = useState(null);
+  const labels = letters.filter(Boolean);
+  const changeStop = (index, color) => onStopsChange(stops.map((stop, i) => i === index ? color : stop));
+  const moveStop = (from, to) => {
+    if (from === null || from === to || from < 0 || to < 0 || from >= stops.length || to >= stops.length) return;
+    const next = [...stops];
+    next.splice(to, 0, next.splice(from, 1)[0]);
+    onStopsChange(next);
+  };
+  const updateMarker = (kind, clientX) => {
+    const rect = scoreTrack.current?.getBoundingClientRect();
+    if (!rect?.width) return;
+    const value = Math.round(Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)) * 1000);
+    markerPosition.current = value / 1000;
+    onScoreChange(kind, `gradient-pos-${value}`);
+  };
+  const finishMarker = (kind) => {
+    const position = markerPosition.current;
+    const width = scoreTrack.current?.getBoundingClientRect().width;
+    if (position !== null && width) {
+      const other = kind === "positive" ? "negative" : "positive";
+      const stationary = gradientScorePosition(scoreColors?.[other], labels.length, other === "positive" ? 0 : 1);
+      const spacing = Math.ceil(25000 / width) / 1000;
+      if (Math.abs(position - stationary) < spacing) {
+        let resolved = position <= stationary ? stationary - spacing : stationary + spacing;
+        if (resolved < 0) resolved = stationary + spacing;
+        if (resolved > 1) resolved = stationary - spacing;
+        onScoreChange(kind, `gradient-pos-${Math.round(Math.max(0, Math.min(1, resolved)) * 1000)}`);
+      }
+    }
+    markerPosition.current = null;
+    setActiveMarker(null);
+  };
+  return <div className="gradient-palette-editor">
+    <div className="gradient-stops">
+      {stops.map((color, index) => <div className={`gradient-stop${dropTarget === index ? " gradient-stop-drop-target" : ""}`} key={index}
+        draggable
+        onDragStart={(event) => { draggedStop.current = index; event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", String(index)); }}
+        onDragOver={(event) => { if (draggedStop.current === null) return; event.preventDefault(); event.dataTransfer.dropEffect = "move"; setDropTarget(index); }}
+        onDrop={(event) => { event.preventDefault(); moveStop(draggedStop.current, index); draggedStop.current = null; setDropTarget(null); }}
+        onDragEnd={() => { draggedStop.current = null; setDropTarget(null); }}>
+        <label className="editable-color-swatch"><input type="color" value={color} onChange={(event) => changeStop(index, event.target.value)} aria-label={`Gradient color ${index + 1}`} /><span className="pencil-icon swatch-edit-icon" style={{ color: swatchPencilColor(color) }} aria-hidden="true">✎</span><span className="gradient-stop-grip" style={{ color: swatchPencilColor(color) }} aria-hidden="true">⠿</span></label>
+        <button className="btn small gradient-stop-remove" type="button" disabled={stops.length <= 2} onClick={() => onStopsChange(stops.filter((_, i) => i !== index))} aria-label={`Remove color ${index + 1}`}>{stops.length > 2 ? "×" : ""}</button>
+      </div>)}
+      {stops.length < 13 && <button className="btn small" type="button" onClick={() => { const next = [...stops]; next.splice(next.length - 1, 0, gradientColor(stops, 0.5)); onStopsChange(next); }}>Add</button>}
+    </div>
+    <div className="gradient-preview-scroll"><div className="gradient-preview" style={{ minWidth: Math.max(280, Math.max(0, labels.length - 1) * 36 + 32) }}>
+      <div className="gradient-band" style={{ background: `linear-gradient(90deg in oklch, ${stops.join(", ")})` }} />
+      <div className="gradient-ticks">{labels.map((letter, index) => <div className="gradient-tick" key={index} style={{ left: `${labels.length > 1 ? index / (labels.length - 1) * 100 : 0}%` }}><span>{letter}</span></div>)}</div>
+      {onScoreChange && <div className="gradient-marker-track" ref={scoreTrack}>
+        {[["positive", "+"], ["negative", "−"]].map(([kind, symbol]) => {
+          const position = gradientScorePosition(scoreColors?.[kind], labels.length, kind === "positive" ? 0 : 1);
+          const color = gradientColor(stops, position);
+          const rgb = [1, 3, 5].map((index) => parseInt(color.slice(index, index + 2), 16));
+          const textColor = (rgb[0] * 299 + rgb[1] * 587 + rgb[2] * 114) / 1000 > 150 ? "#161616" : "#fff";
+          return <div className="gradient-marker-position" key={kind} style={{ left: `${position * 100}%`, zIndex: activeMarker === kind ? 2 : 1 }}>
+            <button type="button" className="gradient-marker" role="slider" aria-label={`${kind === "positive" ? "Positive" : "Negative"} color position`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(position * 100)} aria-valuetext={color} style={{ background: color, color: textColor }}
+              onPointerDown={(event) => { event.preventDefault(); event.currentTarget.setPointerCapture(event.pointerId); setActiveMarker(kind); updateMarker(kind, event.clientX); }}
+              onPointerMove={(event) => { if (event.currentTarget.hasPointerCapture(event.pointerId)) updateMarker(kind, event.clientX); }}
+              onPointerUp={() => finishMarker(kind)} onPointerCancel={() => finishMarker(kind)} onFocus={() => setActiveMarker(kind)} onBlur={() => finishMarker(kind)}
+              onKeyDown={(event) => { const delta = event.key === "ArrowLeft" || event.key === "ArrowDown" ? -0.01 : event.key === "ArrowRight" || event.key === "ArrowUp" ? 0.01 : 0; if (delta) { event.preventDefault(); markerPosition.current = Math.max(0, Math.min(1, position + delta)); onScoreChange(kind, `gradient-pos-${Math.round(markerPosition.current * 1000)}`); } }}>{symbol}</button>
+          </div>;
+        })}
+      </div>}
+    </div></div>
+  </div>;
+}
+
+export default function Settings({ mode = "global", appearance, gradebookName = "", gradebookId = null, gradebooks = [], gradebookAppearances = {}, onGradebookColorsChange, onGradebookNameChange, onGradebookOrderChange, onAddGradebook, onDeleteGradebook, onImportedGradebookSetups, academicPeriods = [], semesters = [], onAddAcademicPeriod, onDeleteAcademicPeriod, onAcademicPeriodChange, onAppearanceChange, onCreditLabelChange, onCreditLabelCustomChange, onChange }) {
   const { push, warning } = useToasts();
   const creditTerms = useCreditTerms();
   const showScore = useShowScore();
   const [data, setData] = useState(null);
+  const activeGradebookRef = useRef(gradebookId);
+  activeGradebookRef.current = gradebookId;
+  const [appearanceBookId, setAppearanceBookId] = useState(gradebookId || gradebooks[0]?.id || "");
+  const selectedAppearanceBook = gradebooks.some((book) => book.id === appearanceBookId) ? appearanceBookId : gradebooks[0]?.id;
+  const colorKeys = ["gradeScale", "customGradeColors", "customScoreColors", "primary", "secondary", "tertiary", "themeScale", "autoContrastText", "textColor"];
+  const bookColors = gradebookAppearances[selectedAppearanceBook] || {};
+  const colorAppearance = { ...appearance, ...Object.fromEntries(colorKeys.filter((key) => key in bookColors).map((key) => [key, bookColors[key]])) };
+  const onColorAppearanceChange = (updater) => onGradebookColorsChange?.(selectedAppearanceBook, typeof updater === "function" ? updater(colorAppearance) : updater);
   const [loading, setLoading] = useState(true);
   const [meta, setMeta] = useState(null);
   const [error, setError] = useState("");
@@ -1123,13 +1225,15 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
   const [uninstallChecks, setUninstallChecks] = useState([false, false]);
   const [profileDrafts, setProfileDrafts] = useState({});
   const autoSaveReady = useRef(false);
-  const [themePresetName, setThemePresetName] = useState("");
-  const [gradeScalePresetName, setGradeScalePresetName] = useState("");
-  const [themePresetCreateOpen, setThemePresetCreateOpen] = useState(false);
-  const [gradeScaleCreateOpen, setGradeScaleCreateOpen] = useState(false);
+  const [newThemeId, setNewThemeId] = useState(null);
+  const [newPaletteId, setNewPaletteId] = useState(null);
   const [selectedScaleProfileId, setSelectedScaleProfileId] = useState(null);
   const [previewPresetId, setPreviewPresetId] = useState(null);
   const [defaultScalesOpen, setDefaultScalesOpen] = useState(true);
+  const [scaleView, setScaleView] = useState("edit");
+  const [bookScaleProfiles, setBookScaleProfiles] = useState({});
+  const [scaleChoiceBusy, setScaleChoiceBusy] = useState(null);
+  const [pendingScaleChoice, setPendingScaleChoice] = useState(null);
   const [customScalesOpen, setCustomScalesOpen] = useState(true);
   const [gradebookNameDraft, setGradebookNameDraft] = useState(gradebookName);
   const [newAcademicPeriodName, setNewAcademicPeriodName] = useState("");
@@ -1349,7 +1453,15 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
     const timer = window.setTimeout(async () => {
       try {
         await Promise.all(
-          Object.entries(profileDrafts).map(([id, draft]) =>
+          Object.entries(profileDrafts).filter(([id, draft]) => {
+            const profile = (data.scale_profiles || []).find((item) => String(item.id) === String(id));
+            if (!profile || profile.preset_id) return false;
+            return draft.name !== profile.name
+              || JSON.stringify(draft.rows) !== JSON.stringify(profile.rows)
+              || JSON.stringify(draft.pass_fail) !== JSON.stringify(profile.pass_fail)
+              || draft.minimum_passing_letter !== (profile.minimum_passing_letter || "C-")
+              || (draft.preset_id || "") !== (profile.preset_id || "");
+          }).map(([id, draft]) =>
             api.patchScaleProfile(id, {
               name: draft.name,
               rows: draft.rows,
@@ -1368,7 +1480,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
   }, [data, profileDrafts]);
 
   useEffect(() => {
-    if (!gradeScaleCreateOpen && !themePresetCreateOpen && !uninstallOpen) return undefined;
+    if (!uninstallOpen) return undefined;
     const previousOverflow = document.body.style.overflow;
     const previousRootOverflow = document.documentElement.style.overflow;
     document.body.style.overflow = "hidden";
@@ -1377,7 +1489,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
       document.body.style.overflow = previousOverflow;
       document.documentElement.style.overflow = previousRootOverflow;
     };
-  }, [gradeScaleCreateOpen, themePresetCreateOpen, uninstallOpen]);
+  }, [uninstallOpen]);
 
   async function refreshAll() {
     const gpaParams = mode === "gradebook" && gradebookId ? { gradebook_id: gradebookId } : {};
@@ -1468,6 +1580,100 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
     }
   }
 
+  useEffect(() => {
+    if (scaleView !== "choose" || !gradebooks.length) return undefined;
+    let cancelled = false;
+    Promise.all(gradebooks.map(async (book) => [book.id, await api.scaleProfiles(book.id)]))
+      .then((entries) => { if (!cancelled) setBookScaleProfiles(Object.fromEntries(entries)); })
+      .catch((err) => { if (!cancelled) setError(err.message); });
+    return () => { cancelled = true; };
+  }, [scaleView, gradebooks]);
+
+  useEffect(() => {
+    if (mode !== "global" || !selectedAppearanceBook) return undefined;
+    let cancelled = false;
+    api.scaleProfiles(selectedAppearanceBook)
+      .then((profiles) => { if (!cancelled) setBookScaleProfiles((current) => ({ ...current, [selectedAppearanceBook]: profiles })); })
+      .catch((err) => { if (!cancelled) setError(err.message); });
+    return () => { cancelled = true; };
+  }, [mode, selectedAppearanceBook]);
+
+  async function chooseBookScale(bookId, value) {
+    setScaleChoiceBusy(bookId);
+    setPendingScaleChoice({ bookId, value });
+    try {
+      const available = bookScaleProfiles[bookId] || [];
+      const [kind, id] = value.split(":");
+      let profile = kind === "preset"
+        ? available.find((item) => item.preset_id === id)
+        : available.find((item) => String(item.id) === id);
+      if (!profile) {
+        const source = kind === "preset"
+          ? presets.find((item) => item.id === id)
+          : Object.values(bookScaleProfiles).flat().find((item) => String(item.id) === id);
+        if (!source) throw new Error("That grade scale could not be found.");
+        profile = await api.createScaleProfile({ name: source.name, rows: source.rows, pass_fail: source.pass_fail, minimum_passing_letter: source.minimum_passing_letter, preset_id: kind === "preset" ? id : null, is_primary: true }, bookId);
+      } else {
+        profile = await api.patchScaleProfile(profile.id, { is_primary: true }, bookId);
+      }
+      setBookScaleProfiles((current) => {
+        const existing = current[bookId] || [];
+        const updated = existing.map((item) => ({ ...item, is_primary: item.id === profile.id }));
+        if (!updated.some((item) => item.id === profile.id)) updated.push(profile);
+        return { ...current, [bookId]: updated };
+      });
+      setError("");
+      if (String(bookId) === String(gradebookId)) {
+        Promise.all([api.gpa({ gradebook_id: bookId }), onChange?.()])
+          .then(([gpa]) => { if (String(activeGradebookRef.current) === String(bookId)) applyGpa(gpa, true); })
+          .catch((err) => setError(err.message));
+      }
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setScaleChoiceBusy(null);
+      setPendingScaleChoice(null);
+    }
+  }
+
+  function updateThemeText(patch) {
+    onColorAppearanceChange((current) => {
+      const next = { ...current, ...patch };
+      const saved = (current.themePresets || []).some((item) => item.id === current.themeScale);
+      if (saved) {
+        next.themePresets = current.themePresets.map((item) => item.id === current.themeScale ? { ...item, autoContrastText: next.autoContrastText, textColor: next.textColor } : item);
+      }
+      return next;
+    });
+  }
+
+  function changePaletteSize(action) {
+    onColorAppearanceChange((current) => {
+      const colors = getActiveGradeColors(current);
+      const keys = PALETTE_COLOR_KEYS.filter((key) => Object.hasOwn(colors, key));
+      const nextColors = { ...colors };
+      let scoreColors = getScoreColorKeys(current);
+      if (action === "add") {
+        const nextKey = PALETTE_COLOR_KEYS[keys.length];
+        if (!nextKey) return current;
+        nextColors[nextKey] = colors[keys[keys.length - 1]];
+      } else {
+        if (keys.length <= 13) return current;
+        const removed = keys[keys.length - 1];
+        const previous = keys[keys.length - 2];
+        delete nextColors[removed];
+        scoreColors = {
+          positive: scoreColors.positive === removed ? previous : scoreColors.positive,
+          negative: scoreColors.negative === removed ? previous : scoreColors.negative,
+        };
+      }
+      const saved = (current.gradeScalePresets || []).some((item) => item.id === current.gradeScale);
+      return saved
+        ? { ...current, gradeScalePresets: current.gradeScalePresets.map((item) => item.id === current.gradeScale ? { ...item, colors: nextColors, scoreColors } : item) }
+        : { ...current, customGradeColors: nextColors, customScoreColors: scoreColors };
+    });
+  }
+
   function updateProfileDraft(id, patch) {
     setProfileDrafts((current) => ({
       ...current,
@@ -1504,7 +1710,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
   async function makeAnotherDefault(viewedPreset = null) {
     try {
       const sourceProfile = profiles.find((profile) => profile.id === selectedScaleProfileId) || profiles.find((profile) => profile.is_primary) || profiles[0];
-      const source = viewedPreset || (sourceProfile ? (profileDrafts[sourceProfile.id] || sourceProfile) : null);
+      const source = viewedPreset || (sourceProfile?.preset_id ? presets.find((preset) => preset.id === sourceProfile.preset_id) : null) || (sourceProfile ? (profileDrafts[sourceProfile.id] || sourceProfile) : null);
       const created = await api.createScaleProfile(source ? {
         name: `${source.name || "Custom scale"} copy`,
         rows: source.rows,
@@ -1598,6 +1804,13 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
     name: presetNames[preset.id] || preset.name,
   }));
   const profiles = data.scale_profiles || [];
+  const customPalette = colorAppearance.gradeScale === "custom" || savedGradeScalePresets.some((preset) => preset.id === colorAppearance.gradeScale);
+  const defaultRowsForPalette = bookScaleProfiles[selectedAppearanceBook]?.find((profile) => profile.is_primary)?.rows
+    || (String(selectedAppearanceBook) === String(gradebookId) ? data.default_scale : null) || [];
+  const paletteLetters = [...defaultRowsForPalette].sort((a, b) => Number(b.min_percent) - Number(a.min_percent)).map((row) => String(row.letter || "").trim());
+  const paletteColors = getActiveGradeColors(colorAppearance, paletteLetters.length);
+  const paletteKeys = PALETTE_COLOR_KEYS.filter((key) => Object.hasOwn(paletteColors, key));
+  const selectedGradientPreset = savedGradeScalePresets.find((preset) => preset.id === colorAppearance.gradeScale && preset.mode === "gradient");
   const targetLetters = (data.default_scale || [])
     .filter((row) => row.letter !== "F")
     .map((row) => row.letter);
@@ -1642,7 +1855,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
           ) : null}
         </div>
         {mode === "global" ? (
-          <label className="update-notification-setting">
+          <label className="appearance-toggle update-notification-setting">
             <span><strong>Disable update notifications</strong><small>Updates can still be checked manually from this page.</small></span>
             <input type="checkbox" role="switch" checked={updateInfo?.notifications_disabled === true} onChange={async (event) => { try { const preference = await api.setUpdateNotifications(event.target.checked); setUpdateInfo((current) => ({ ...current, ...preference })); } catch (err) { warning(err.message); } }} />
           </label>
@@ -1674,11 +1887,12 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
         </div>
       ), document.body) : null}
 
-      {mode === "global" ? <section className="panel appearance-panel">
+      {mode === "global" ? <><section className="panel appearance-panel">
         <h2>Appearance</h2>
         {gradebooks.length ? (
           <section className="gradebook-order-settings">
-            <p className="muted settings-note gradebook-order-heading">Gradebook order (1st listed is the main gradebook)</p>
+            <h3 className="appearance-section-heading gradebook-order-heading">Gradebook order</h3>
+            <p className="muted settings-note appearance-section-subtitle">1st listed is the main gradebook</p>
             <table className="semester-titles-table gradebook-order-table">
               <thead><tr><th>Name</th><th>Order</th><th aria-label="Delete" /></tr></thead>
               <tbody>
@@ -1700,7 +1914,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
           <label className="appearance-toggle">
             <span>
               <strong>Color Assignment Grades</strong>
-              <small>Color individual assignment scores in each class using the A+ through F color key.</small>
+              <small>Color individual assignment scores in each class using the selected grade color scale.</small>
             </span>
             <input
               type="checkbox"
@@ -1760,32 +1974,40 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
             ) : null}
           </div>
         </div>
+      </section>
+      <section className="panel appearance-panel colors-panel" style={{ marginTop: 16 }}>
+        <div className="colors-panel-header">
+        <h2>Colors</h2>
+        <label className="appearance-gradebook-selector">
+          <span>Save to Gradebook:</span>
+          <select className="select" value={selectedAppearanceBook || ""} onChange={(event) => setAppearanceBookId(event.target.value)} aria-label="Gradebook for colors">
+            {gradebooks.map((book) => <option key={book.id} value={book.id}>{book.name}</option>)}
+          </select>
+        </label>
+        </div>
         <div className="grade-scale-picker">
-          <p className="muted settings-note" style={{ marginTop: 14, marginBottom: 10 }}>
-            Grade color scale
-          </p>
+          <h3 className="appearance-section-heading grade-colors-heading">Grade Color Scale</h3>
+          <p className="muted settings-note appearance-section-subtitle">Choose colors for each letter grade and a pair of colors from the palette to represent positive (+) and negative (−) things throughout the gradebook.</p>
           <div className="grade-scale-options">
             {GRADE_SCALES.map((scale) => {
-              const selected = appearance.gradeScale === scale.id;
+              const selected = colorAppearance.gradeScale === scale.id;
               return (
                 <button
                   key={scale.id}
                   type="button"
                   className={`grade-scale-option ${selected ? "active" : ""}`}
-                  onClick={() => onAppearanceChange((current) => ({ ...current, gradeScale: scale.id }))}
+                  onClick={() => onColorAppearanceChange((current) => ({ ...current, gradeScale: scale.id }))}
                 >
                   <span className="grade-scale-option-head">
                     <strong>{scale.name}</strong>
                     {scale.id === "classic" ? <span className="muted">Default</span> : null}
                   </span>
-                  <small className="muted">{scale.description}</small>
                   <span className="grade-scale-swatches">
                     {PREVIEW_LETTERS.map(([letter, key]) => (
                       <span
                         key={letter}
                         className="grade-scale-swatch"
                         style={{ background: scale.colors[key] }}
-                        title={letter}
                       />
                     ))}
                   </span>
@@ -1793,39 +2015,38 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
               );
             })}
             {savedGradeScalePresets.map((preset) => {
-              const selected = appearance.gradeScale === preset.id;
+              const selected = colorAppearance.gradeScale === preset.id;
               return (
                 <div key={preset.id} className={`grade-scale-option saved-theme-option ${selected ? "active" : ""}`}>
                   <button
                     type="button"
                     className="saved-theme-select"
                     onClick={() =>
-                      onAppearanceChange((current) => ({
+                      onColorAppearanceChange((current) => ({
                         ...current,
                         gradeScale: preset.id,
                       }))
                     }
                   >
                     <span className="grade-scale-option-head">
-                      <strong>{preset.name}</strong>
-                      <span className="muted">Saved</span>
+                      <strong className="saved-theme-name-placeholder">{preset.name}</strong>
                     </span>
                     <span className="grade-scale-swatches">
                       {PREVIEW_LETTERS.map(([letter, key]) => (
                         <span
                           key={letter}
                           className="grade-scale-swatch"
-                          style={{ background: preset.colors[key] }}
-                          title={letter}
+                          style={{ background: getActiveGradeColors({ ...colorAppearance, gradeScale: preset.id }, 13)[key] }}
                         />
                       ))}
                     </span>
                   </button>
+                  <PaletteNameField name={preset.name} autoFocus={newPaletteId === preset.id} onRename={(name) => onColorAppearanceChange((current) => ({ ...current, gradeScalePresets: current.gradeScalePresets.map((item) => item.id === preset.id ? { ...item, name } : item) }))} />
                   <button
                     className="btn small danger saved-theme-delete"
                     type="button"
                     onClick={() =>
-                      onAppearanceChange((current) => {
+                      onColorAppearanceChange((current) => {
                         const gradeScalePresets = (current.gradeScalePresets || []).filter(
                           (item) => item.id !== preset.id
                         );
@@ -1843,38 +2064,46 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
                 </div>
               );
             })}
-            <button
-              type="button"
-              className="grade-scale-option add-custom-grade-scale"
-              disabled={gradeScalePresetLimitReached}
-              title={gradeScalePresetLimitReached ? `Maximum ${MAX_CUSTOM_PRESETS} saved palettes` : undefined}
-              onClick={() => {
-                if (!gradeScalePresetLimitReached) setGradeScaleCreateOpen(true);
-              }}
-            >
-              <span className="add-custom-grade-scale-plus" aria-hidden="true">+</span>
-              <strong>Add Custom</strong>
-              <small className="muted">Create an editable palette from the current colors</small>
-            </button>
+            {!gradeScalePresetLimitReached && <div className="grade-scale-option add-custom-grade-scale palette-create-split" role="group" aria-label="Add custom palette">
+              {[["swatches", "Swatches"], ["gradient", "Gradient"]].map(([mode, label]) => <button key={mode} type="button" onClick={() => {
+                const id = `grade-${Date.now()}`;
+                setNewPaletteId(id);
+                onColorAppearanceChange((current) => {
+                  const colors = getActiveGradeColors(current, paletteLetters.length);
+                  const gradient = mode === "gradient";
+                  const scoreColors = gradient ? { positive: "gradient-1", negative: `gradient-${Math.max(1, paletteLetters.length)}` } : selectedGradientPreset ? { positive: "ap", negative: "f" } : getScoreColorKeys(current);
+                  const preset = { id, name: gradient ? "Custom Gradient" : "Custom Palette", colors, scoreColors, ...(gradient ? { mode: "gradient", stops: [colors.ap, colors.f] } : {}) };
+                  return { ...current, gradeScale: id, gradeScalePresets: [...(current.gradeScalePresets || []), preset] };
+                });
+              }}><span className="add-custom-grade-scale-plus" aria-hidden="true" /><span className="palette-create-label">Add<br />{label}</span></button>)}
+            </div>}
           </div>
-          <div className={`custom-grade-scale ${appearance.gradeScale === "custom" || savedGradeScalePresets.some((preset) => preset.id === appearance.gradeScale) ? "active" : ""}`}>
+          <div className={`custom-grade-scale ${colorAppearance.gradeScale === "custom" || savedGradeScalePresets.some((preset) => preset.id === colorAppearance.gradeScale) ? "active" : ""}`}>
             <div className="custom-grade-scale-head">
               <span>
-                <strong>{appearance.gradeScale === "custom" || savedGradeScalePresets.some((preset) => preset.id === appearance.gradeScale) ? "Custom palette" : "Palette"}</strong>
+                <strong>{selectedGradientPreset ? "Gradient" : customPalette ? "Custom palette" : "Palette"}</strong>
               </span>
             </div>
-            <div className="custom-grade-colors">
-              {CUSTOM_LETTERS.map(([letter, key]) => {
-                const custom = appearance.gradeScale === "custom" || savedGradeScalePresets.some((preset) => preset.id === appearance.gradeScale);
-                const colors = getActiveGradeColors(appearance);
+            {selectedGradientPreset ? <GradientPaletteEditor stops={selectedGradientPreset.stops} letters={paletteLetters} scoreColors={selectedGradientPreset.scoreColors}
+              onStopsChange={(stops) => onColorAppearanceChange((current) => ({ ...current, gradeScalePresets: current.gradeScalePresets.map((preset) => preset.id === current.gradeScale ? { ...preset, stops } : preset) }))}
+              onScoreChange={(kind, key) => onColorAppearanceChange((current) => ({ ...current, gradeScalePresets: current.gradeScalePresets.map((preset) => preset.id === current.gradeScale ? { ...preset, scoreColors: { ...preset.scoreColors, [kind]: key } } : preset) }))} /> : <div className="custom-grade-colors">
+              {paletteKeys.map((key, index) => {
+                const custom = customPalette;
+                const standardLetter = CUSTOM_LETTERS[index]?.[0] || "";
+                const sequential = custom || paletteLetters.some((letter) => !/^[ABCDF][+-]?$/.test(letter));
+                const standard = standardLetter.replace("−", "-");
+                const letter = sequential ? (paletteLetters[index] || "") : (paletteLetters.includes(standard) ? standardLetter : "");
+                const label = letter || `palette color ${index + 1}`;
                 return (
-                  <label className={`custom-grade-color ${custom ? "" : "locked"}`} key={key}>
+                  <div className={`custom-grade-color ${custom ? "" : "locked"}`} key={key}>
+                    <span className="palette-grade-label">{letter || "\u00a0"}</span>
+                    <span className="editable-color-swatch">
                     <input
                       type="color"
-                      value={colors[key]}
+                      value={paletteColors[key]}
                       disabled={!custom}
                       onChange={(e) =>
-                        onAppearanceChange((current) => {
+                        onColorAppearanceChange((current) => {
                           const nextColors = { ...getActiveGradeColors(current), [key]: e.target.value };
                           const selectedPreset = (current.gradeScalePresets || []).some((item) => item.id === current.gradeScale);
                           return selectedPreset
@@ -1887,70 +2116,44 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
                             : { ...current, customGradeColors: nextColors };
                         })
                       }
-                      aria-label={`${letter} color`}
+                      aria-label={`${label} color`}
                     />
-                    <span>{letter}</span>
-                  </label>
+                    {custom && <span className="pencil-icon swatch-edit-icon" style={{ color: swatchPencilColor(paletteColors[key]) }} aria-hidden="true">✎</span>}
+                    </span>
+                    <div className="palette-score-buttons" role="group" aria-label={`${label} score colors`}>
+                      {[["positive", "+"], ["negative", "−"]].map(([kind, symbol]) => (
+                        <button key={kind} type="button" disabled={!custom} aria-label={`Use ${label} color for ${kind} scores`} aria-pressed={getScoreColorKeys(colorAppearance)[kind] === key} onClick={() => onColorAppearanceChange((current) => {
+                          const scoreColors = { ...getScoreColorKeys(current), [kind]: key };
+                          const saved = (current.gradeScalePresets || []).some((item) => item.id === current.gradeScale);
+                          return saved ? { ...current, gradeScalePresets: current.gradeScalePresets.map((item) => item.id === current.gradeScale ? { ...item, scoreColors } : item) } : { ...current, customScoreColors: scoreColors };
+                        })}>{symbol}</button>
+                      ))}
+                    </div>
+                  </div>
                 );
               })}
-            </div>
+              {customPalette ? (
+                <div className="custom-grade-color palette-add-color palette-size-controls" role="group" aria-label="Palette colors">
+                  <button type="button" disabled={paletteKeys.length >= PALETTE_COLOR_KEYS.length} onClick={() => changePaletteSize("add")}>Add</button>
+                  {paletteKeys.length > 13 ? <button type="button" onClick={() => changePaletteSize("delete")} aria-label="Delete prior palette color">Delete<br />Prior</button> : null}
+                </div>
+              ) : null}
+            </div>}
           </div>
         </div>
-        {gradeScaleCreateOpen ? createPortal((
-          <div className="modal-backdrop" role="presentation" onMouseDown={(e) => e.stopPropagation()} onWheel={(e) => e.preventDefault()} onTouchMove={(e) => e.preventDefault()}>
-            <form
-              className="modal panel grade-scale-create-modal"
-              role="dialog"
-              aria-modal="true"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (gradeScalePresetLimitReached) return;
-                const name = gradeScalePresetName.trim() || "My palette";
-                const id = `grade-${Date.now()}`;
-                onAppearanceChange((current) => ({
-                  ...current,
-                  gradeScale: id,
-                  gradeScalePresets: [
-                    ...(current.gradeScalePresets || []),
-                    { id, name, colors: getActiveGradeColors(current) },
-                  ],
-                }));
-                setGradeScalePresetName("");
-                setGradeScaleCreateOpen(false);
-              }}
-              onMouseDown={(e) => e.stopPropagation()}
-            >
-              <h2>New custom palette</h2>
-              <label className="muted">
-                Palette name
-                <input
-                  className="input"
-                  autoFocus
-                  value={gradeScalePresetName}
-                  placeholder="My course colors"
-                  onChange={(e) => setGradeScalePresetName(e.target.value)}
-                />
-              </label>
-              <div className="modal-actions">
-                <button className="btn" type="button" onClick={() => setGradeScaleCreateOpen(false)}>Cancel</button>
-                <button className="btn primary" type="submit">Create palette</button>
-              </div>
-            </form>
-          </div>
-        ), document.body) : null}
-        <p className="muted settings-note app-colors-heading" style={{ marginTop: 18, marginBottom: 10 }}>
-          App Colors
-        </p>
+        <h3 className="appearance-section-heading app-colors-heading">
+          App Theme
+        </h3>
         <div className="grade-scale-options">
           {THEME_PRESETS.map((preset) => {
-            const selected = appearance.themeScale === preset.id;
+            const selected = colorAppearance.themeScale === preset.id;
             return (
               <button
                 key={preset.id}
                 type="button"
                 className={`grade-scale-option ${selected ? "active" : ""}`}
                 onClick={() =>
-                  onAppearanceChange((current) => ({
+                  onColorAppearanceChange((current) => ({
                     ...current,
                     ...appearanceFromThemePreset(preset),
                   }))
@@ -1960,13 +2163,12 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
                   <strong>{preset.name}</strong>
                   {preset.id === "classic" ? <span className="muted">Default</span> : null}
                 </span>
-                <small className="muted">{preset.description}</small>
                 <span className="grade-scale-swatches">
-                  {["primary", "secondary", "tertiary"].map((key) => (
+                  {["primary", "secondary", "tertiary", "textColor"].map((key) => (
                     <span
                       key={key}
-                      className="grade-scale-swatch"
-                      style={{ background: preset[key] }}
+                      className={`grade-scale-swatch${key === "textColor" ? " theme-text-swatch" : ""}`}
+                      style={{ background: key === "textColor" ? themeTextColor(preset) : preset[key] }}
                       title={key}
                     />
                   ))}
@@ -1974,40 +2176,40 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
               </button>
             );
           })}
-          {(appearance.themePresets || []).map((preset) => {
-            const selected = appearance.themeScale === preset.id;
+          {(colorAppearance.themePresets || []).map((preset) => {
+            const selected = colorAppearance.themeScale === preset.id;
             return (
               <div key={preset.id} className={`grade-scale-option saved-theme-option ${selected ? "active" : ""}`}>
                 <button
                   type="button"
                   className="saved-theme-select"
                   onClick={() =>
-                    onAppearanceChange((current) => ({
+                    onColorAppearanceChange((current) => ({
                       ...current,
                       ...appearanceFromThemePreset(preset),
                     }))
                   }
                 >
                   <span className="grade-scale-option-head">
-                    <strong>{preset.name}</strong>
-                    <span className="muted">Saved</span>
+                    <strong className="saved-theme-name-placeholder">{preset.name}</strong>
                   </span>
                   <span className="grade-scale-swatches">
-                    {["primary", "secondary", "tertiary"].map((key) => (
+                    {["primary", "secondary", "tertiary", "textColor"].map((key) => (
                       <span
                         key={key}
-                        className="grade-scale-swatch"
-                        style={{ background: preset[key] }}
+                        className={`grade-scale-swatch${key === "textColor" ? " theme-text-swatch" : ""}`}
+                        style={{ background: key === "textColor" ? themeTextColor(preset) : preset[key] }}
                         title={key}
                       />
                     ))}
                   </span>
                 </button>
+                <PaletteNameField label="Theme name" name={preset.name} autoFocus={newThemeId === preset.id} onRename={(name) => onColorAppearanceChange((current) => ({ ...current, themePresets: current.themePresets.map((item) => item.id === preset.id ? { ...item, name } : item) }))} />
                 <button
                   className="btn small danger saved-theme-delete"
                   type="button"
                   onClick={() =>
-                    onAppearanceChange((current) => {
+                    onColorAppearanceChange((current) => {
                       const themePresets = (current.themePresets || []).filter((item) => item.id !== preset.id);
                       const selectedStill = current.themeScale === preset.id;
                       return {
@@ -2024,33 +2226,36 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
               </div>
             );
           })}
-          <button
+          {!themePresetLimitReached && <button
             type="button"
             className="grade-scale-option add-custom-grade-scale"
             disabled={themePresetLimitReached}
             title={themePresetLimitReached ? `Maximum ${MAX_CUSTOM_PRESETS} saved palettes` : undefined}
             onClick={() => {
-              if (!themePresetLimitReached) setThemePresetCreateOpen(true);
+              if (themePresetLimitReached) return;
+              const id = `theme-${Date.now()}`;
+              setNewThemeId(id);
+              onColorAppearanceChange((current) => ({ ...current, themeScale: id, themePresets: [...(current.themePresets || []), themePresetFromAppearance(current, id, "Custom Theme")] }));
             }}
           >
-            <span className="add-custom-grade-scale-plus" aria-hidden="true">+</span>
-            <strong>Add Custom</strong>
-            <small className="muted">Create an editable palette from the current colors</small>
-          </button>
+            <span className="add-custom-grade-scale-plus" aria-hidden="true" />
+            <span className="add-custom-grade-scale-label"><strong>Add Theme</strong></span>
+          </button>}
         </div>
-        <div className={`theme-colors ${appearance.themeScale === "custom" || (appearance.themePresets || []).some((preset) => preset.id === appearance.themeScale) ? "active" : ""}`}>
+        <div className={`theme-colors ${colorAppearance.themeScale === "custom" || (colorAppearance.themePresets || []).some((preset) => preset.id === colorAppearance.themeScale) ? "active" : ""}`}>
           {COLOR_FIELDS.map(([key, label]) => (
             <label className="theme-color" key={key}>
               <span>
                 <strong>{label}</strong>
               </span>
               <span className="theme-color-controls">
+                <span className="editable-color-swatch theme-swatch">
                 <input
                   type="color"
-                  value={appearance[key]}
-                  disabled={appearance.themeScale !== "custom" && !(appearance.themePresets || []).some((preset) => preset.id === appearance.themeScale)}
+                  value={colorAppearance[key]}
+                  disabled={colorAppearance.themeScale !== "custom" && !(colorAppearance.themePresets || []).some((preset) => preset.id === colorAppearance.themeScale)}
                   onChange={(e) =>
-                    onAppearanceChange((current) => {
+                    onColorAppearanceChange((current) => {
                       const nextValue = e.target.value;
                       const selectedPreset = (current.themePresets || []).some((item) => item.id === current.themeScale);
                       return selectedPreset
@@ -2066,12 +2271,14 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
                   }
                   aria-label={label}
                 />
+                {(colorAppearance.themeScale === "custom" || (colorAppearance.themePresets || []).some((preset) => preset.id === colorAppearance.themeScale)) && <span className="pencil-icon swatch-edit-icon" style={{ color: swatchPencilColor(colorAppearance[key]) }} aria-hidden="true">✎</span>}
+                </span>
                 <input
                   className="input mono"
-                  value={appearance[key]}
-                  disabled={appearance.themeScale !== "custom" && !(appearance.themePresets || []).some((preset) => preset.id === appearance.themeScale)}
+                  value={colorAppearance[key]}
+                  disabled={colorAppearance.themeScale !== "custom" && !(colorAppearance.themePresets || []).some((preset) => preset.id === colorAppearance.themeScale)}
                   onChange={(e) =>
-                    onAppearanceChange((current) => {
+                    onColorAppearanceChange((current) => {
                       const nextValue = e.target.value;
                       const selectedPreset = (current.themePresets || []).some((item) => item.id === current.themeScale);
                       return selectedPreset
@@ -2090,141 +2297,75 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
               </span>
             </label>
           ))}
-        </div>
-        {appearance.colorFlaggedAssignments === true ? <>
-        <label className="appearance-toggle appearance-subtoggle">
-          <span>
-            <strong>Auto-contrast text</strong>
-            <small>
-              When the background is light, switch body text to dark. Turn off to pick a fixed text color
-              instead.
-            </small>
-          </span>
-          <input
-            type="checkbox"
-            role="switch"
-            checked={appearance.autoContrastText !== false}
-            onChange={(e) =>
-              onAppearanceChange((current) => ({
-                ...current,
-                autoContrastText: e.target.checked,
-                textColor: current.textColor || DEFAULT_COLORS.text,
-              }))
-            }
-          />
-        </label>
-        {appearance.autoContrastText === false ? (
-          <label className="theme-color appearance-subtoggle">
-            <span>
-              <strong>Text</strong>
-              <small>Body text color when auto-contrast is off.</small>
-            </span>
-            <span className="theme-color-controls">
-              <input
-                type="color"
-                value={appearance.textColor || DEFAULT_COLORS.text}
-                onChange={(e) =>
-                  onAppearanceChange((current) => ({
-                    ...current,
-                    textColor: e.target.value,
-                  }))
-                }
-                aria-label="Text color"
-              />
-              <input
-                className="input mono"
-                value={appearance.textColor || DEFAULT_COLORS.text}
-                onChange={(e) =>
-                  onAppearanceChange((current) => ({
-                    ...current,
-                    textColor: e.target.value,
-                  }))
-                }
-                spellCheck={false}
-              />
-            </span>
-          </label>
-        ) : null}
-        </> : null}
-        {themePresetCreateOpen ? createPortal((
-          <div className="modal-backdrop" role="presentation" onMouseDown={(e) => e.stopPropagation()} onWheel={(e) => e.preventDefault()} onTouchMove={(e) => e.preventDefault()}>
-            <form
-              className="modal panel grade-scale-create-modal"
-              role="dialog"
-              aria-modal="true"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (themePresetLimitReached) return;
-                const name = themePresetName.trim() || "My palette";
-                const id = `theme-${Date.now()}`;
-                onAppearanceChange((current) => ({
-                  ...current,
-                  themeScale: id,
-                  themePresets: [
-                    ...(current.themePresets || []),
-                    themePresetFromAppearance(current, id, name),
-                  ],
-                }));
-                setThemePresetName("");
-                setThemePresetCreateOpen(false);
-              }}
-              onMouseDown={(e) => e.stopPropagation()}
-            >
-              <h2>New custom appearance</h2>
-              <label className="muted">
-                Appearance name
-                <input
-                  className="input"
-                  autoFocus
-                  value={themePresetName}
-                  placeholder="My course colors"
-                  onChange={(e) => setThemePresetName(e.target.value)}
-                />
-              </label>
-              <div className="modal-actions">
-                <button className="btn" type="button" onClick={() => setThemePresetCreateOpen(false)}>Cancel</button>
-                <button className="btn primary" type="submit">Create custom</button>
+          <div className="theme-text-color">
+            <strong>Text</strong>
+            <div className="theme-text-row">
+              <div className="theme-color-controls">
+                <span className="editable-color-swatch theme-swatch">
+                <input type="color" aria-label="Text color" value={themeTextColor(colorAppearance)} disabled={colorAppearance.autoContrastText !== false} onChange={(event) => updateThemeText({ textColor: event.target.value })} />
+                {colorAppearance.autoContrastText === false && <span className="pencil-icon swatch-edit-icon" style={{ color: swatchPencilColor(themeTextColor(colorAppearance)) }} aria-hidden="true">✎</span>}
+                </span>
+                <input className="input mono" aria-label="Text color hex" value={colorAppearance.autoContrastText === false ? (colorAppearance.textColor || "") : themeTextColor(colorAppearance)} disabled={colorAppearance.autoContrastText !== false} onChange={(event) => updateThemeText({ textColor: event.target.value })} spellCheck={false} />
               </div>
-            </form>
+              <label className="theme-auto-contrast" style={{ visibility: colorAppearance.themeScale === "custom" || (colorAppearance.themePresets || []).some((preset) => preset.id === colorAppearance.themeScale) ? "visible" : "hidden" }}><input type="checkbox" checked={colorAppearance.autoContrastText !== false} onChange={(event) => updateThemeText({ autoContrastText: event.target.checked, textColor: themeTextColor(colorAppearance) })} /> Auto-select text color</label>
+            </div>
           </div>
-        ), document.body) : null}
-      </section> : null}
+        </div>
+      </section></> : null}
 
       <FlaggingSettings appearance={appearance} onAppearanceChange={onAppearanceChange} />
 
       <section className="panel scale-profiles-panel" style={{ marginTop: 16 }}>
         <div className="tooltip-heading">
-          <h2>Grade scales</h2>
-          <Tooltip side="right" text="New classes copy the ★ starred scale. Existing classes keep their own cutoffs unless you apply a default in the gradebook. GPA decimals matter: 3, 3.3, 3.33, and 3.333 are not the same." />
+          <h2>Grade Scales</h2>
         </div>
-        {(() => {
+        <p className="muted settings-note grade-scales-subtitle">Choose a default scale for each gradebook or edit available scales. New classes use their gradebook's default; existing classes keep their own cutoffs. GPA decimals matter: 3, 3.3, 3.33, and 3.333 are not the same.</p>
+        {scaleView === "choose" ? <div className="scale-view-toggle" role="group" aria-label="Grade scales view">
+          <button type="button" className="btn small" aria-pressed={false} onClick={() => setScaleView("edit")}>Edit Scales</button>
+          <button type="button" className="btn small primary" aria-pressed={true}>Choose Scales</button>
+        </div> : null}
+        {scaleView === "choose" ? <div className="gradebook-scale-choices">
+          {gradebooks.map((book) => {
+            const bookProfiles = bookScaleProfiles[book.id];
+            const primary = bookProfiles?.find((profile) => profile.is_primary);
+            const selected = pendingScaleChoice?.bookId === book.id ? pendingScaleChoice.value : primary ? (primary.preset_id ? `preset:${primary.preset_id}` : `profile:${primary.id}`) : "";
+            const custom = Object.entries(bookScaleProfiles).flatMap(([ownerId, items]) => items.filter((profile) => !profile.preset_id).map((profile) => ({ ...profile, ownerId })));
+            return <label className="gradebook-scale-choice" key={book.id}>
+              <span>{book.name}</span>
+              <span className="muted">Default Grade Scale
+                <select className="select" aria-label={`Default Grade Scale for ${book.name}`} value={selected} disabled={!bookProfiles || scaleChoiceBusy != null} onChange={(event) => chooseBookScale(book.id, event.target.value)}>
+                  {!primary ? <option value="">Loading…</option> : null}
+                  <optgroup label="Built-In Scales">{presets.map((preset) => <option key={preset.id} value={`preset:${preset.id}`}>{preset.name}</option>)}</optgroup>
+                  {custom.length ? <optgroup label="Custom Scales">{custom.map((profile) => <option key={profile.id} value={`profile:${profile.id}`}>{profile.name}{profile.ownerId !== book.id ? ` (${gradebooks.find((item) => item.id === profile.ownerId)?.name || "other gradebook"})` : ""}</option>)}</optgroup> : null}
+                </select>
+              </span>
+            </label>;
+          })}
+        </div> : (() => {
           const primaryProfile = profiles.find((profile) => profile.is_primary) || profiles[0];
           const selectedProfile = profiles.find((profile) => profile.id === selectedScaleProfileId) || primaryProfile;
           const customProfiles = profiles.filter((profile) => !profile.preset_id);
           return (
             <div className="scale-profiles-layout">
+              <div className="scale-edit-sidebar">
+                <div className="scale-view-toggle" role="group" aria-label="Grade scales view">
+                  <button type="button" className="btn small primary" aria-pressed={true}>Edit Scales</button>
+                  <button type="button" className="btn small" aria-pressed={false} onClick={() => setScaleView("choose")}>Choose Scales</button>
+                </div>
               <aside className="scale-profile-list">
                 <div className="scale-list-section">
                   <button className="scale-list-heading" type="button" onClick={() => setDefaultScalesOpen((open) => !open)}>
-                    <span>{defaultScalesOpen ? "▾" : "▸"} Default Scales</span>
+                    <span>{defaultScalesOpen ? "▾" : "▸"} Built-In Scales</span>
                   </button>
                   {defaultScalesOpen ? presets.map((preset) => {
                     const selected = previewPresetId === preset.id;
-                    const favorited = primaryProfile?.preset_id === preset.id;
                     return (
-                      <div className={`scale-list-item ${selected ? "selected" : ""} ${favorited ? "favorited" : ""}`} key={preset.id}>
-                        <button className={`scale-list-star ${favorited ? "active" : ""}`} type="button" aria-label={`Make ${preset.name} the default scale`} onClick={() => {
-                          if (!primaryProfile) return;
-                          setPreviewPresetId(null);
-                          favoritePreset(preset);
-                        }}>{favorited ? "★" : "☆"}</button>
-                        <button className="scale-list-name" type="button" onClick={() => {
+                      <button className={`scale-list-item ${selected ? "selected" : ""}`} key={preset.id} type="button" onClick={() => {
                           if (primaryProfile) {
                             setSelectedScaleProfileId(primaryProfile.id);
                             setPreviewPresetId(preset.id);
                           }
                         }}>{preset.name}</button>
-                      </div>
                     );
                   }) : null}
                 </div>
@@ -2235,16 +2376,14 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
                   {customScalesOpen ? (
                     <>
                       {customProfiles.map((profile) => (
-                        <div className={`scale-list-item ${selectedProfile?.id === profile.id ? "selected" : ""} ${profile.is_primary ? "favorited" : ""}`} key={profile.id}>
-                          <button className={`scale-list-star ${profile.is_primary ? "active" : ""}`} type="button" aria-label={`Make ${profile.name} the default scale`} onClick={() => { setPreviewPresetId(null); makePrimary(profile.id); push({ type: "timed", message: `${profile.name} is now the default grade scale`, durationMs: 3200 }); }}>{profile.is_primary ? "★" : "☆"}</button>
-                          <button className="scale-list-name" type="button" onClick={() => { setPreviewPresetId(null); setSelectedScaleProfileId(profile.id); }}>{profile.name}</button>
-                        </div>
+                        <button className={`scale-list-item ${!previewPresetId && selectedProfile?.id === profile.id ? "selected" : ""}`} key={profile.id} type="button" onClick={() => { setPreviewPresetId(null); setSelectedScaleProfileId(profile.id); }}>{profile.name}</button>
                       ))}
                       <button className="scale-list-create btn small" type="button" onClick={() => makeAnotherDefault(previewPresetId ? presets.find((preset) => preset.id === previewPresetId) : null)}>Create New Scale</button>
                     </>
                   ) : null}
                 </div>
               </aside>
+              </div>
               {selectedProfile ? (() => {
                 const profile = selectedProfile;
                 const profileDraft = profileDrafts[profile.id] || {
@@ -2278,13 +2417,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
                   />
                 </label>
                 <div className="scale-profile-actions">
-                  {profile.preset_id ? (
-                    <button className="btn small" type="button" onClick={() => {
-                      const preset = presets.find((item) => item.id === profile.preset_id);
-                      if (preset) applyPresetToProfile(profile.id, preset);
-                    }}>Reset to Default</button>
-                  ) : null}
-                  {!profile.preset_id && profiles.length > 1 ? (
+                  {!profile.preset_id && !previewPreset && profiles.length > 1 ? (
                     <button className="btn small danger" type="button" onClick={() => removeProfile(profile.id)}>
                       Delete
                     </button>
@@ -2292,9 +2425,10 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
                 </div>
               </div>
               <div className="default-scale-editor">
-                <div className="grade-scale-table">
+                <fieldset className="grade-scale-table scale-editor-fields" disabled={Boolean(draft.preset_id)}>
                   <ScaleRowsEditor
                     rows={draft.rows}
+                    readOnly={Boolean(draft.preset_id)}
                     allowRemove={!draft.preset_id}
                     minimumPassingLetter={draft.minimum_passing_letter}
                     onMinimumPassingLetterChange={(letter) => {
@@ -2326,6 +2460,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
                   />
                   <PassFailScaleEditor
                     passFail={draft.pass_fail}
+                    readOnly={Boolean(draft.preset_id)}
                     allowRemove={!draft.preset_id}
                     scale={draft.rows}
                     onChange={(pass_fail) => {
@@ -2339,7 +2474,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
                       });
                     }}
                   />
-                </div>
+                </fieldset>
               </div>
                 </div>;
               })() : <p className="muted">Select a scale to edit it.</p>}
@@ -2487,6 +2622,9 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
                 </section>
               ) : null}
             </div>
+          </div>
+      </section>
+      <section className="panel display-options-panel" style={{ marginTop: 16 }}>
             <div className="settings-display-gpa-group">
               <h3>Display Options</h3>
               <div className="settings-display-gpa-fields">
@@ -2571,7 +2709,6 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
                 </div>
               ) : null}
             </div>
-          </div>
           <section className="semester-title-settings">
             <h3>{(data.gradebook_type || "college") === "high_school" ? "Academic periods" : "Semester titles"}</h3>
             <p className="muted settings-note">The first listed period occurs first in the calendar year and the last listed period occurs last.</p>

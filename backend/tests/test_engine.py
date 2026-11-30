@@ -695,6 +695,15 @@ def test_clemson_letters_only_scale():
     assert letter_from_percent(90, scale) == ("A", 4.0)
 
 
+def test_hogwarts_owl_scale():
+    preset = next(p for p in SCALE_PRESETS if p["id"] == "hogwarts")
+    scale = scale_rows_from_tuples(preset["rows"])
+    assert [row.letter for row in scale] == ["O", "E", "A", "P", "D", "T"]
+    assert letter_from_percent(90, scale) == ("O", 4.0)
+    assert letter_from_percent(70, scale) == ("A", 3.0)
+    assert letter_from_percent(0, scale) == ("T", 0.0)
+
+
 def test_cofc_has_d_minus():
     scale = scale_rows_from_tuples(next(p["rows"] for p in SCALE_PRESETS if p["id"] == "cofc"))
     letter, gp = letter_from_percent(60, scale)

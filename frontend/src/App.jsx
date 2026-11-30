@@ -1,6 +1,6 @@
 import { Link, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { api, fmtGpa, fmtScore, gradeFromPercent, roundPercentForCalculation, scoreClass } from "./api";
+import { api, fmtGpa, fmtScore, gradeFromPercent, roundPercentForCalculation, scoreClass, setGradePaletteMapping } from "./api";
 import { CreditLabelProvider, Tooltip } from "./creditLabel.jsx";
 import FeedbackBubble from "./FeedbackBubble.jsx";
 import { useToasts } from "./notifications.jsx";
@@ -27,17 +27,10 @@ const GLOBAL_APPEARANCE_KEYS = new Set([
   "tooltips",
   "colorFlaggedAssignments",
   "readableTextBackground",
-  "gradeScale",
-  "customGradeColors",
   "gradeScalePresets",
-  "primary",
-  "secondary",
-  "tertiary",
-  "themeScale",
   "themePresets",
-  "autoContrastText",
-  "textColor",
 ]);
+const GRADEBOOK_COLOR_KEYS = ["gradeScale", "customGradeColors", "customScoreColors", "primary", "secondary", "tertiary", "themeScale", "autoContrastText", "textColor"];
 const DEFAULT_HIGH_SCHOOL_TERMS = [
   { id: "fall", name: "Fall", season: "fall" },
   { id: "spring", name: "Spring", season: "spring" },
@@ -510,6 +503,7 @@ export default function App() {
   const [gradebookType, setGradebookType] = useState("college");
   const [gpaBasis, setGpaBasis] = useState("credits");
   const [targetGp, setTargetGp] = useState(4);
+  const [gradebookScale, setGradebookScale] = useState({ gradebookId: null, rows: [] });
   const [highSchoolPeriodScores, setHighSchoolPeriodScores] = useState({});
   const [highSchoolPeriodGpas, setHighSchoolPeriodGpas] = useState({});
   const [year, setYear] = useState("");
@@ -589,6 +583,9 @@ export default function App() {
     },
     [appearance, gradebookAppearance, gpaBasis, selectedGradebookId]
   );
+  useMemo(() => {
+    setGradePaletteMapping(gradebookScale.gradebookId === selectedGradebookId ? gradebookScale.rows : [], activeAppearance);
+  }, [activeAppearance, gradebookScale, selectedGradebookId]);
   const termLabel = resolveTermLabel(activeAppearance);
   const isHighSchool = gradebookType === "high_school";
   const orderedSemesters = useMemo(
@@ -763,6 +760,9 @@ export default function App() {
       const base = { ...appearance, ...currentScoped };
       const next = typeof updater === "function" ? updater(base) : updater;
       const nextScoped = stripGlobalAppearance(next);
+      GRADEBOOK_COLOR_KEYS.forEach((key) => {
+        if (!(key in currentScoped) && next[key] === appearance[key]) delete nextScoped[key];
+      });
       // Do not turn an inherited global label into a gradebook-specific
       // setting just because another gradebook setting was edited. A label is
       // saved only when it was already scoped or the user changed it.
@@ -775,6 +775,14 @@ export default function App() {
         [selectedGradebookId]: nextScoped,
       };
     });
+  }
+
+  function updateGradebookColors(id, next) {
+    setGradebookAppearance((current) => ({
+      ...current,
+      [id]: { ...(current[id] || {}), ...Object.fromEntries(GRADEBOOK_COLOR_KEYS.map((key) => [key, next[key]])) },
+    }));
+    setAppearance((current) => ({ ...current, gradeScalePresets: next.gradeScalePresets, themePresets: next.themePresets }));
   }
 
   async function saveAcademicPeriodName(name, periodKey, semesterList = semesters) {
@@ -892,6 +900,7 @@ export default function App() {
       if (gpa?.gradebook_type) setGradebookType(gpa.gradebook_type);
       if (gpa?.gpa_basis) setGpaBasis(gpa.gpa_basis);
       if (gpa?.target_gp != null) setTargetGp(Number(gpa.target_gp));
+      if (Array.isArray(gpa?.default_scale)) setGradebookScale({ gradebookId: requestGradebookId, rows: gpa.default_scale });
       setHighSchoolPeriodScores(gpa?.high_school_period_scores || {});
       const backendPeriodGpas = gpa?.high_school_period_gpas;
       setHighSchoolPeriodGpas(
@@ -1103,8 +1112,8 @@ export default function App() {
   }, [selectedGradebookId]);
 
   useEffect(() => {
-    applyThemeColors(appearance);
-  }, [appearance]);
+    applyThemeColors({ ...activeAppearance, gradeCount: gradebookScale.gradebookId === selectedGradebookId ? gradebookScale.rows.length : 13 });
+  }, [activeAppearance, gradebookScale, selectedGradebookId]);
 
   useEffect(() => {
     const payload = saveAppearance(appearance);
@@ -1719,7 +1728,7 @@ export default function App() {
             <Route
               path="/settings"
               element={
-                <Settings mode="global" gradebooks={gradebooks} gradebookAppearances={gradebookAppearance} appearance={appearance} onAppearanceChange={setAppearance} onGradebookOrderChange={reorderGradebooks} onAddGradebook={openGradebookCreate} onDeleteGradebook={requestDeleteGradebook} onChange={refresh} onImportedGradebookSetups={registerImportedGradebookSetups} />
+                <Settings mode="global" gradebookId={selectedGradebookId} gradebooks={gradebooks} gradebookAppearances={gradebookAppearance} appearance={appearance} onAppearanceChange={setAppearance} onGradebookColorsChange={updateGradebookColors} onGradebookOrderChange={reorderGradebooks} onAddGradebook={openGradebookCreate} onDeleteGradebook={requestDeleteGradebook} onChange={refresh} onImportedGradebookSetups={registerImportedGradebookSetups} />
               }
             />
             <Route

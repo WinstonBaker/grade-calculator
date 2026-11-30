@@ -213,9 +213,10 @@ export default function SemesterProgressChart({ semesterId, locked = false, onLo
     const percent = Number(point?.percent);
     if (!Number.isFinite(percent)) return null;
     if (metric === "percent") return percent;
-    if (metric === "score" && Number.isFinite(Number(point?.score))) return Number(point.score);
     const course = coursesById.get(String(point.course_id));
+    if (!course || (metric === "score" && course.credit_mode === "pass_fail")) return null;
     const grade = gradeFromPercent(percent, course?.scale, course?.grade_rounding ?? null);
+    if (grade.quality_points == null) return null;
     const gp = Number(grade.quality_points);
     if (!Number.isFinite(gp)) return null;
     if (metric === "gp") return gp;
@@ -223,15 +224,10 @@ export default function SemesterProgressChart({ semesterId, locked = false, onLo
     return units > 0 ? Math.round(3 * (gp - Number(targetGp)) * units) : null;
   };
   const snapshotScore = (snapshot) => {
-    if (snapshot?.term_score != null && Number.isFinite(Number(snapshot.term_score))) {
-      return Number(snapshot.term_score);
-    }
-    // Checkpoints recorded before the persisted score field was introduced
-    // retain their prior display behavior until recorded again.
-    return (snapshot?.courses || [])
+    const values = (snapshot?.courses || [])
       .map((point) => classPointValue(point, "score"))
-      .filter((value) => value != null)
-      .reduce((sum, value) => sum + value, 0);
+      .filter((value) => value != null);
+    return values.length ? values.reduce((sum, value) => sum + value, 0) : null;
   };
   const hasFinalValue = locked
     && hasGpaOverrides
