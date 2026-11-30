@@ -2403,6 +2403,21 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
   const namedCourses = classType === "named";
   const guessSeeded = useRef(false);
   const remainingSave = useRef(Promise.resolve());
+  const activeGradebook = useRef(gradebookId);
+  activeGradebook.current = gradebookId;
+  const remainingEditing = useRef(false);
+  const remainingPending = useRef({});
+  const [remainingDraft, setRemainingDraft] = useState("");
+  const [remainingError, setRemainingError] = useState("");
+  useEffect(() => {
+    remainingEditing.current = false;
+    setRemainingError("");
+  }, [gradebookId]);
+  useEffect(() => {
+    if (!remainingEditing.current && !remainingPending.current[gradebookId] && data?.semesters_remaining != null) {
+      setRemainingDraft(String(data.semesters_remaining));
+    }
+  }, [data?.semesters_remaining, gradebookId]);
   const dashboardTerms = useMemo(
     () => (data?.terms || []).map((term) => {
       const courses = (term.courses || []).filter(isDashboardVisibleCourse);
@@ -2675,10 +2690,12 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
   }
 
   async function load() {
-    setData(await api.gpa({
+    const requestGradebook = gradebookId;
+    const next = await api.gpa({
       ...(semesterIds ? { semester_ids: semesterIds } : {}),
       ...(gradebookId && gradebookId !== "default" ? { gradebook_id: gradebookId } : {}),
-    }));
+    });
+    if (activeGradebook.current === requestGradebook) setData(next);
   }
 
   async function apply() {
@@ -3022,22 +3039,36 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
                   min="1"
                   step="1"
                   style={{ display: "block", marginTop: 4, width: 90 }}
-                  defaultValue={data.semesters_remaining}
+                  value={remainingDraft}
+                  onFocus={() => { remainingEditing.current = true; }}
                   onChange={(e) => {
+                    setRemainingDraft(e.target.value);
                     const value = Number(e.target.value);
                     if (!e.target.value || !Number.isInteger(value) || value < 1) return;
+                    const book = gradebookId;
+                    remainingPending.current[book] = (remainingPending.current[book] || 0) + 1;
+                    setRemainingError("");
                     remainingSave.current = remainingSave.current.catch(() => {}).then(async () => {
-                      await api.patchSettings({ semesters_remaining: value }, gradebookId);
-                      await apply();
-                    }).catch(console.error);
+                      await api.patchSettings({ semesters_remaining: value }, book);
+                      if (activeGradebook.current === book) await apply();
+                      return true;
+                    }).catch((error) => {
+                      if (activeGradebook.current === book) setRemainingError(`Could not save: ${error.message}`);
+                      return false;
+                    }).then((saved) => {
+                      remainingPending.current[book] -= 1;
+                      if (saved && !remainingPending.current[book] && activeGradebook.current === book && !remainingEditing.current) setRemainingDraft(String(value));
+                    });
                   }}
                   onBlur={(e) => {
+                    remainingEditing.current = false;
                     const value = Number(e.target.value);
                     if (!Number.isInteger(value) || value < 1) {
-                      e.currentTarget.value = String(data.semesters_remaining || 1);
+                      setRemainingDraft(String(data.semesters_remaining || 1));
                     }
                   }}
                 />
+                {remainingError && <small className="error" role="alert">{remainingError}</small>}
               </label>
             </>
           ) : null}

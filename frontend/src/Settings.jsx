@@ -2733,7 +2733,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
                   </label>
                   <label className="muted">
                     Semesters remaining
-                    <input className="input" type="number" min="1" step="1" defaultValue={data.semesters_remaining} onBlur={(e) => {
+                    <input key={`${gradebookId}:${data.semesters_remaining}`} className="input" type="number" min="1" step="1" defaultValue={data.semesters_remaining} onBlur={(e) => {
                       const value = Number(e.target.value);
                       if (!Number.isInteger(value) || value < 1) {
                         e.currentTarget.value = String(data.semesters_remaining || 1);

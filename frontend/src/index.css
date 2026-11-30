@@ -2405,6 +2405,14 @@ th button.active {
   cursor: pointer;
 }
 
+.course-grouping-panel .term-accordion-toggle {
+  flex-basis: 30px;
+  width: 30px;
+  height: 30px;
+  margin-left: -8px;
+  margin-right: -2px;
+}
+
 .term-accordion-toggle:hover,
 .term-accordion-toggle:focus-visible {
   color: var(--text);

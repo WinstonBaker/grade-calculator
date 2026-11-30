@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.3.3
+
+- Fixed synchronization of semesters remaining across gradebooks and refined semester dropdown controls.
+
 ## v2.3.2
 
 - Refined custom palette and theme tiles, including name editing and selection styling.
