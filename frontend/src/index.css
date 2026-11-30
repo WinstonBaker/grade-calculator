@@ -6242,7 +6242,7 @@ th button.active {
     repeating-linear-gradient(0deg, var(--line) 0 5px, transparent 5px 9px) right / 1px 100% no-repeat;
 }
 
-.saved-theme-option .grade-scale-option-head { padding-right: 64px; }
+.saved-theme-option .grade-scale-option-head { min-width: 0; overflow: hidden; white-space: nowrap; }
 
 .saved-theme-select {
   display: flex;
@@ -6260,9 +6260,13 @@ th button.active {
 
 .saved-theme-delete {
   position: absolute;
-  top: 8px;
+  bottom: 4px;
   right: 10px;
   margin: 0;
+  min-height: 0;
+  padding-top: 3px;
+  padding-bottom: 3px;
+  line-height: 1.1;
 }
 
 .appearance-subtoggle {
@@ -10338,7 +10342,7 @@ tbody tr {
 .theme-text-row { align-items: stretch; }
 @media (max-width: 650px) { .theme-colors { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; } }
 .saved-theme-name-placeholder { visibility: hidden; }
-.saved-theme-option > .palette-name-field { position: absolute; top: 12px; left: 14px; width: auto; min-width: 4em; max-width: calc(100% - 94px); padding-right: 2em; field-sizing: content; border-bottom-color: color-mix(in srgb, var(--text) 12%, transparent); z-index: 1; }
+.saved-theme-option > .palette-name-field { position: absolute; top: 12px; left: 14px; width: auto; min-width: 4em; max-width: calc(100% - 28px); padding-right: 2em; field-sizing: content; border-bottom-color: color-mix(in srgb, var(--text) 12%, transparent); z-index: 1; }
 .saved-theme-option > .palette-name-field:focus { border-bottom-color: var(--gold); }
 .palette-create-split { display: flex; padding: 0; gap: 0; overflow: hidden; }
 .palette-create-split > button { display: flex; align-items: center; justify-content: center; gap: 6px; flex: 1 1 50%; align-self: stretch; min-width: 0; padding: 8px 5px; border: 0; background: transparent; color: var(--text); font: inherit; font-weight: 600; cursor: pointer; }
@@ -10358,7 +10362,8 @@ tbody tr {
 .palette-size-controls:has(button:only-child) button { display: flex; align-items: center; justify-content: center; }
 .grade-scale-options { position: relative; border: 0; }
 .grade-scale-options::after { content: ""; position: absolute; right: 0; bottom: 0; height: var(--empty-grid-edge-height, 0px); border-right: 1px solid var(--line); pointer-events: none; }
-.grade-scale-options > .grade-scale-option { box-shadow: none; }
+.grade-scale-options > .grade-scale-option { box-shadow: none; transition: background 150ms ease; }
+.grade-scale-options button:focus:not(:focus-visible) { outline: none; }
 .grade-scale-options > .saved-theme-option::after, .grade-scale-options > .add-custom-grade-scale::after { display: none; }
 .gradient-read-only .gradient-stop, .gradient-read-only .gradient-stop input[type="color"], .gradient-read-only .gradient-marker { cursor: default; }
 .gradient-read-only .gradient-stop input[type="color"] { opacity: 1; }

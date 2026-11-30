@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.3.2
+
+- Refined custom palette and theme tiles, including name editing and selection styling.
+
 ## v2.3.1
 
 - Refined color palette layout and borders, added a Forest gradient, and improved score color selection.
