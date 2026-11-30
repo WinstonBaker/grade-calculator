@@ -2180,6 +2180,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
         <h3 className="appearance-section-heading app-colors-heading">
           App Theme
         </h3>
+        <p className="muted settings-note appearance-section-subtitle">Applies theme to gradebook selected in top right, so the change is only visible when inside that gradebook.</p>
         <ColorPresetGrid>
           {THEME_PRESETS.map((preset) => {
             const selected = colorAppearance.themeScale === preset.id;
