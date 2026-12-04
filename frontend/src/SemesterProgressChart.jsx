@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api, fmtGpa, fmtPct, fmtScore, gradeFromPercent } from "./api";
+import { api, fmtGpa, fmtPct, fmtScore, gradeFromPercent, termScore } from "./api";
 import { Tooltip } from "./creditLabel.jsx";
 
 const COURSE_COLOR_CANDIDATES = [
@@ -221,7 +221,7 @@ export default function SemesterProgressChart({ semesterId, locked = false, onLo
     if (!Number.isFinite(gp)) return null;
     if (metric === "gp") return gp;
     const units = highSchoolMode || gpaBasis === "classes" ? 1 : Number(course?.credits) || 0;
-    return units > 0 ? Math.round(3 * (gp - Number(targetGp)) * units) : null;
+    return units > 0 ? termScore(gp, units, Number(targetGp)) : null;
   };
   const snapshotScore = (snapshot) => {
     const values = (snapshot?.courses || [])
@@ -813,6 +813,9 @@ export default function SemesterProgressChart({ semesterId, locked = false, onLo
                   pointerEvents="none"
                 />
               ))}
+              {progressionLineGroups.filter((group) => group.hasOverall).map((group, index) => (
+                <polyline key={`overall-top-line-${index}`} className={`gpa-trend-line cumulative grade-progress-gpa ${showOverallScore ? "grade-progress-score" : ""}`} style={{ stroke: group.color }} points={`${pointX(displayedSnapshots[group.startIndex], group.startIndex)},${yValue(group.previousValue)} ${pointX(displayedSnapshots[group.endIndex], group.endIndex)},${yValue(group.currentValue)}`} fill="none" pointerEvents="none" />
+              ))}
               {displayedSnapshots.map((snap, index) => {
                 const gpaMarked = selected.has(gpaKey(snap.id));
                 const gpaFocused = focused?.kind === "gpa" && focused.snapshotId === snap.id;
@@ -988,7 +991,7 @@ export default function SemesterProgressChart({ semesterId, locked = false, onLo
                     );
                   })
                 : null}
-              {foregroundOverall
+              {showOverall
                 ? displayedSnapshots.map((snap, index) => {
                     const value = overallValue(snap);
                     if (value == null || !Number.isFinite(Number(value))) return null;

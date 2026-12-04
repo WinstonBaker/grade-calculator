@@ -31,7 +31,7 @@ from backend.engine import (
     SCALE_PRESETS,
     denominator_only_score,
 )
-from backend.service import composite_score_fields, normalize_composite
+from backend.service import composite_score_fields, high_school_period_scores, normalize_composite
 
 
 def P(earned, possible=100, bonus=False, name=""):
@@ -440,6 +440,18 @@ def test_term_score_matches_sheet():
     assert term_score(3.0, 3, 4.0) == -9
     assert term_score(4.333, 3, 4.0) == 3
     assert term_score(4.333, 1, 4.0) == 1
+    assert term_score(3.3, 5, 4.0) == -10.5
+    assert term_score(4.333, 4.5, 4.0) == 4.5
+    assert term_score(3.0, 4.5, 4.0) == -13.5
+    assert term_score(3.9, 0.333, 4.0) == -0.0999
+    assert term_score(4.33, 1, 4.0) == 0.99
+    assert term_score(3.335, 1, 4.0) == -2
+
+
+def test_fractional_period_scores_use_the_same_rate():
+    classes = [{"period": "2026", "units": 0.5, "final": {"quality_points": 3.3}}]
+    assert high_school_period_scores(classes, 4.0)["2026"] == -1.05
+    assert unit_weighted_fumble_delta(3.3, 3.9, 0.5, 4.0) == pytest.approx(0.9)
 
 
 def test_course_completed_only_and_bonus():
@@ -638,6 +650,8 @@ def test_future_guess_delta():
     # one 3-credit A+: (4.333-4)*3 / 0.333 ≈ 3
     assert extra == 3
     assert delta == 3
+    delta, extra, _ = future_guess_delta({4.5: {"A+": 1}}, scale, 4.0)
+    assert (delta, extra) == (4.5, 4.5)
 
 
 def test_gpa_decimals_stay_distinct():
@@ -678,6 +692,22 @@ def test_unc_scale_has_no_a_plus():
     letter, gp = letter_from_percent(91, scale)
     assert letter == "A-"
     assert gp == 3.7
+
+
+def test_washington_preset_uses_numeric_grade_cutoffs():
+    from backend.engine import preset_payload
+
+    preset = next(item for item in preset_payload() if item["id"] == "washington")
+    scale = scale_rows_from_tuples(normalize_scale(preset["rows"]))
+    assert len(scale) == 35
+    assert preset["minimum_passing_letter"] == "0.7"
+    assert preset["pass_fail"]["rows"][0] == {"label": "S", "min_percent": 75.0}
+    assert letter_from_percent(100, scale) == ("4.0", 4.0)
+    assert letter_from_percent(95, scale) == ("4.0", 4.0)
+    assert letter_from_percent(94.9, scale) == ("3.9", 3.9)
+    assert letter_from_percent(88, scale) == ("3.3", 3.3)
+    assert letter_from_percent(62, scale) == ("0.7", 0.7)
+    assert letter_from_percent(61.9, scale) == ("0.0", 0.0)
 
 
 def test_duke_aplus_same_gpa_as_a():

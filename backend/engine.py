@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field, replace
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Iterable
 
 DEFAULT_SCALE: list[tuple[str, float, float]] = [
@@ -36,12 +37,13 @@ PRESET_PASS_FAIL = {
     "uncc": {"rows": [{"label": "P", "min_percent": 60.0}, {"label": "N", "min_percent": 0.0}]},
     "duke": {"rows": [{"label": "S", "min_percent": 70.0}, {"label": "U", "min_percent": 0.0}]},
     "cofc": {"rows": [{"label": "P", "min_percent": 73.0}, {"label": "NP", "min_percent": 0.0}]},
+    "washington": {"rows": [{"label": "S", "min_percent": 75.0}, {"label": "NS", "min_percent": 0.0}]},
 }
 
 PRESET_MINIMUM_PASSING = {
     "ncsu": "C-", "unc": "C", "clemson": "D", "ecu": "D-",
     "uncw": "D-", "uncc": "D", "duke": "C-", "cofc": "C",
-    "hogwarts": "A",
+    "hogwarts": "A", "washington": "0.7",
 }
 
 # School GPA tables. Percent cutoffs are typical 10-point plus/minus bands;
@@ -173,6 +175,12 @@ SCALE_PRESETS: list[dict] = [
             ("D-", 60.0, 0.7),
             ("F", 0.0, 0.0),
         ],
+    },
+    {
+        "id": "washington",
+        "name": "University of Washington",
+        "description": "Numerical grades; cutoffs use GPA = 0.1 × percentage − 5.5",
+        "rows": [(f"{grade / 10:.1f}", float(55 + grade), grade / 10) for grade in range(40, 6, -1)] + [("0.0", 0.0, 0.0)],
     },
     {
         "id": "hogwarts",
@@ -494,12 +502,12 @@ class CourseResult:
     percent: float | None
     letter: str | None
     quality_points: float | None
-    score: int | None
+    score: float | None
     categories: list[CategoryResult]
     what_if: list[WhatIfRow]
     natural_letter: str | None = None
     natural_quality_points: float | None = None
-    natural_score: int | None = None
+    natural_score: float | None = None
 
 
 class _ExpressionParser:
@@ -963,10 +971,11 @@ def letter_from_percent(percent: float | None, scale: list[ScaleRow]) -> tuple[s
     return best.letter, best.quality_points
 
 
-def term_score(quality_points: float | None, credits: float, target_gp: float) -> int | None:
+def term_score(quality_points: float | None, credits: float, target_gp: float) -> float | None:
     if quality_points is None or credits is None:
         return None
-    return int(round((quality_points - target_gp) * credits * 3.0))
+    rate = ((Decimal(str(quality_points)) - Decimal(str(target_gp))) * 3).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return round(float(rate * Decimal(str(credits))), 9)
 
 
 def evaluate_course(course: CourseInput, target_gp: float = 4.0) -> CourseResult:
@@ -1253,7 +1262,7 @@ def future_guess_delta(
     scale: list[ScaleRow],
     target_gp: float,
     unit_size: float | None = None,
-) -> tuple[int | None, float, int | None]:
+) -> tuple[float | None, float, int | None]:
     """Return (delta_score, extra_units, None placeholder).
 
     ``counts_by_credits`` is still keyed by the user's planning grid, but a
@@ -1274,15 +1283,14 @@ def future_guess_delta(
                 continue
             any_count = True
             extra_credits += n * ch
-            raw += ch * n * (gp - target_gp)
+            raw += (term_score(gp, ch, target_gp) or 0) * n
     if not any_count:
         return None, extra_credits, None
-    # Spreadsheet: round(sum(credits * count * (gp-target)) / 0.333)
-    delta = int(round(raw / 0.333))
+    delta = round(raw, 9)
     return delta, extra_credits, None
 
 
-def fumble_delta(did_gp: float, should_gp: float, credits: float, target_gp: float) -> int:
+def fumble_delta(did_gp: float, should_gp: float, credits: float, target_gp: float) -> float:
     """Return the original single-term fumble score delta."""
     did = term_score(did_gp, credits, target_gp) or 0
     should = term_score(should_gp, credits, target_gp) or 0
@@ -1292,15 +1300,9 @@ def fumble_delta(did_gp: float, should_gp: float, credits: float, target_gp: flo
 def unit_weighted_fumble_delta(
     did_gp: float, should_gp: float, units: float, target_gp: float
 ) -> float:
-    """Return a multi-term delta while preserving fractional class units.
-
-    The grade-step change is rounded once, then multiplied by the class's
-    academic-period unit share. This keeps a two-step change across one-third
-    of a class at 0.667 instead of rounding it up to 1.
-    """
+    """Return a multi-term delta while preserving fractional class units."""
     if should_gp is None or units is None:
         return 0.0
     if did_gp is None:
-        return round((float(should_gp) - float(target_gp)) * 3.0) * float(units)
-    grade_step_delta = round((float(should_gp) - float(did_gp)) * 3.0)
-    return grade_step_delta * float(units)
+        return term_score(should_gp, units, target_gp) or 0.0
+    return (term_score(should_gp, units, target_gp) or 0.0) - (term_score(did_gp, units, target_gp) or 0.0)

@@ -1241,7 +1241,7 @@ function GradientPaletteEditor({ stops, letters, onStopsChange, scoreColors, onS
   </div>;
 }
 
-export default function Settings({ mode = "global", appearance, gradebookName = "", gradebookId = null, gradebooks = [], gradebookAppearances = {}, onGradebookColorsChange, onGradebookNameChange, onGradebookOrderChange, onAddGradebook, onDeleteGradebook, onImportedGradebookSetups, academicPeriods = [], semesters = [], onAddAcademicPeriod, onDeleteAcademicPeriod, onAcademicPeriodChange, onAppearanceChange, onCreditLabelChange, onCreditLabelCustomChange, onChange }) {
+export default function Settings({ mode = "global", appearance, gradebookName = "", gradebookId = null, gradebooks = [], gradebookAppearances = {}, onGradebookColorsChange, onGradebookNameChange, onGradebookOrderChange, onAddGradebook, onDeleteGradebook, onImportedGradebookSetups, academicPeriods = [], semesters = [], onAddAcademicPeriod, onDeleteAcademicPeriod, onAcademicPeriodChange, onAppearanceChange, onSidebarWidthFocusChange, onCreditLabelChange, onCreditLabelCustomChange, onChange }) {
   const { push, warning } = useToasts();
   const creditTerms = useCreditTerms();
   const showScore = useShowScore();
@@ -1813,7 +1813,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
       <>
         <div className="topbar">
           <div>
-            <h1>{mode === "gradebook" ? "Gradebook Settings" : "Application Settings"}</h1>
+            <h1>{mode === "gradebook" ? "Gradebook Options" : "Application Settings"}</h1>
           </div>
         </div>
         <section className="panel">
@@ -1867,7 +1867,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
     <div className={`settings-page settings-page-${mode}`}>
       <div className="topbar">
         <div>
-          <h1>{mode === "gradebook" ? "Gradebook Settings" : "Application Settings"}</h1>
+          <h1>{mode === "gradebook" ? "Gradebook Options" : "Application Settings"}</h1>
         </div>
         <div className="topbar-actions">
           {mode === "gradebook" && onDeleteGradebook ? <button className="btn danger" type="button" onClick={() => onDeleteGradebook()}>Delete Gradebook</button> : null}
@@ -1950,6 +1950,11 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
             {onAddGradebook ? <div className="settings-add-period gradebook-order-add"><button className="btn small" type="button" onClick={onAddGradebook}>Add gradebook</button></div> : null}
           </section>
         ) : null}
+        <label className="sidebar-width-setting">
+          <span><strong>Sidebar Width</strong><small className="muted">Adjust the width of the navigation sidebar.</small></span>
+          <input type="range" min="200" max="300" step="5" value={appearance.sidebarWidth ?? 240} onFocus={() => onSidebarWidthFocusChange?.(true)} onBlur={() => onSidebarWidthFocusChange?.(false)} onChange={(e) => onAppearanceChange((current) => ({ ...current, sidebarWidth: Number(e.target.value) }))} />
+          <output>{appearance.sidebarWidth ?? 240}px</output>
+        </label>
         <div className="appearance-settings">
           <label className="appearance-toggle">
             <span>

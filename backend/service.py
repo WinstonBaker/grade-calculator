@@ -42,7 +42,7 @@ from backend.engine import (
     preset_payload,
     scale_as_dicts,
     scale_rows_from_tuples,
-    term_score,
+    term_score as calculate_term_score,
     unit_weighted_fumble_delta,
     weighted_gpa,
     round_half_up,
@@ -1347,9 +1347,7 @@ def high_school_period_scores(overall_classes: list[dict], target_gp: float) -> 
         if quality_points is None:
             continue
         period = str(item.get("period"))
-        scores[period] = scores.get(period, 0.0) + round(
-            3 * (float(quality_points) - target_gp)
-        ) * float(item.get("units") or 0)
+        scores[period] = scores.get(period, 0.0) + (calculate_term_score(quality_points, float(item.get("units") or 0), target_gp) or 0)
     return scores
 
 
@@ -1774,17 +1772,17 @@ def serialize_course(
             # A term view reports the class's full target-relative score. The
             # academic-year unit share belongs to the overall period score,
             # not to an individual term's score.
-            score_delta = round(3 * (payload["base_quality_points"] - target_gp))
+            score_delta = calculate_term_score(payload["base_quality_points"], 1, target_gp)
             payload["score"] = score_delta
             if payload["natural_quality_points"] is not None:
-                natural_delta = round(3 * (payload["natural_quality_points"] - target_gp))
+                natural_delta = calculate_term_score(payload["natural_quality_points"], 1, target_gp)
                 payload["natural_score"] = natural_delta
     elif score_units is not None:
         # The course's catalog credits remain available for display, but a
         # fixed-unit gradebook scores every class as one unit everywhere that
         # consumes the serialized course payload.
-        payload["score"] = term_score(payload["quality_points"], score_units, target_gp)
-        payload["natural_score"] = term_score(payload["natural_quality_points"], score_units, target_gp)
+        payload["score"] = calculate_term_score(payload["quality_points"], score_units, target_gp)
+        payload["natural_score"] = calculate_term_score(payload["natural_quality_points"], score_units, target_gp)
     return payload
 
 
@@ -2293,8 +2291,7 @@ def _fumble_summary(
                     delta = 0
                 else:
                     delta = (
-                        -round(3 * (float(score_quality_points) - target_gp))
-                        * float(fumble_units)
+                        -(calculate_term_score(score_quality_points, float(fumble_units), target_gp) or 0)
                         if gradebook_type == "high_school"
                         else -(course.get("score") or 0)
                     )
@@ -2471,9 +2468,7 @@ def build_gpa(db: Session, semester_ids: set[int] | None = None) -> dict:
                 # A term score is the raw target-relative score for each
                 # class. Academic-year shares are applied only when computing
                 # the overall period score below.
-                score = round(3 * (
-                    course.get("base_quality_points", quality_points) - target_gp
-                ))
+                score = calculate_term_score(course.get("base_quality_points", quality_points), 1, target_gp) or 0
                 course["score"] = score
                 term_score += score
             term["term_score"] = term_score
@@ -2566,9 +2561,7 @@ def build_gpa(db: Session, semester_ids: set[int] | None = None) -> dict:
         gpa_current_points = sum(unit * quality_points for unit, quality_points in class_pairs)
         total_credits = float(sum(1 for course in class_courses if course_meets_passing_cutoff(course)))
         unpassed_credits = float(sum(1 for course in class_courses if not course_meets_passing_cutoff(course)))
-        # Sum each class's already-rounded fixed-unit score. Summing the raw
-        # quality-point differences here can leave fractional residue (for
-        # example, A+ + A- + B+ becoming -2.001 instead of -2).
+        # Sum each class's score so the same per-unit rate is used throughout.
         overall_score = sum(course.get("score") or 0 for course in scored_class_courses)
         overall = cap_gpa(weighted_gpa(class_pairs, include_zero=any(gp == 0 for _, gp in class_pairs)), settings.gpa_cap)
 

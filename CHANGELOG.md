@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.4.1
+
+- Added semester-wide speculation with a summary of hypothetical changes.
+- Improved sidebar navigation, grade overrides, and grade progression display.
+- Added a University of Washington grade scale and support for fractional credit scores.
+
 ## v2.4
 
 - Added an optional expandable sidebar showing classes and grades for the current semester.

@@ -4,6 +4,7 @@ const headers = { "Content-Type": "application/json" };
 const responseCache = new Map();
 const inFlightGets = new Map();
 let cacheGeneration = 0;
+let pendingDataWrites = 0;
 const MAX_CACHED_RESPONSES = 48;
 
 function cloneResponse(value) {
@@ -17,10 +18,23 @@ function isCacheableGet(path) {
   return /^\/api\/(meta|semesters|courses|gpa|academic-years)(?:\/|$)/.test(pathname);
 }
 
-function clearResponseCache() {
+function clearResponseCache(preserveMeta = false) {
   cacheGeneration += 1;
-  responseCache.clear();
-  inFlightGets.clear();
+  for (const key of responseCache.keys()) {
+    if (!preserveMeta || !/^\/api\/meta(?:\?|$)/.test(key)) responseCache.delete(key);
+  }
+  for (const key of inFlightGets.keys()) {
+    if (!preserveMeta || !/^\/api\/meta(?:\?|$)/.test(key)) inFlightGets.delete(key);
+  }
+}
+
+// These operations do not change course, semester, GPA, or scale data.
+function changesCachedData(path, method) {
+  if (method === "GET") return false;
+  const pathname = path.split("?", 1)[0];
+  return !(/^\/api\/(appearance|app-state|grade-prompt|updates|snapshots)(?:\/|$)/.test(pathname)
+    || /^\/api\/semesters\/\d+\/snapshots(?:\/|$)/.test(pathname)
+    || /^\/api\/gradebook-setups\/(inventory|export)$/.test(pathname));
 }
 
 function rememberResponse(path, value) {
@@ -44,11 +58,25 @@ function scopedPath(path) {
 async function req(path, options = {}, scopeGradebook = true) {
   const resolvedPath = scopeGradebook ? scopedPath(path) : path;
   const method = String(options.method || "GET").toUpperCase();
-  const cacheable = method === "GET" && isCacheableGet(resolvedPath);
+  const cacheable = method === "GET" && pendingDataWrites === 0 && isCacheableGet(resolvedPath);
 
   if (!cacheable) {
-    if (method !== "GET") clearResponseCache();
-    const res = await fetch(resolvedPath, options);
+    const invalidatesCache = changesCachedData(resolvedPath, method);
+    const preserveMeta = /^\/api\/(assignments|categories|courses|semesters)(?:\/|\?|$)/.test(resolvedPath);
+    if (invalidatesCache) {
+      pendingDataWrites += 1;
+      clearResponseCache(preserveMeta);
+    }
+    let res;
+    try {
+      res = await fetch(resolvedPath, options);
+    } finally {
+      // Reads started while a save was in progress must not survive that save.
+      if (invalidatesCache) {
+        pendingDataWrites -= 1;
+        clearResponseCache(preserveMeta);
+      }
+    }
     if (!res.ok) {
       let detail = res.statusText;
       try {
@@ -343,7 +371,7 @@ export function fmtScore(n) {
   if (n === null || n === undefined) return "—";
   const v = Number(n);
   if (Number.isNaN(v)) return "—";
-  const rounded = Number(v.toFixed(3));
+  const rounded = Number(v.toFixed(6));
   return rounded > 0 ? `+${rounded}` : String(rounded);
 }
 
@@ -353,10 +381,12 @@ export function roundPercentForCalculation(value, shouldRound) {
   return shouldRound ? Math.round(Number(value)) : Number(value);
 }
 
-/** Term score: round((GPA − target) × credits × 3). */
+/** Round the score rate per unit to hundredths, then apply the actual units. */
 export function termScore(qualityPoints, credits, targetGp = 4.0) {
   if (qualityPoints == null || credits == null || Number.isNaN(Number(qualityPoints))) return null;
-  return Math.round((Number(qualityPoints) - Number(targetGp)) * Number(credits) * 3);
+  const rawRate = (Number(qualityPoints) - Number(targetGp)) * 3;
+  const rate = Math.sign(rawRate) * Math.floor(Math.abs(rawRate) * 100 + 0.500000001) / 100;
+  return Number((rate * Number(credits)).toFixed(9));
 }
 
 /** Letter/GPA/score from the course percent, ignoring GP override. */

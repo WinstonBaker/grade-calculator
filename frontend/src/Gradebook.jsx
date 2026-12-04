@@ -1,3 +1,4 @@
+import { previewCourse } from "./speculation.js";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
@@ -199,7 +200,7 @@ function categoryDraftFromCat(cat) {
         : "20",
     aggregation: cat?.aggregation || "average",
     dropCount: String(cat?.drop_count ?? 0),
-    replaceCount: String(cat?.replace_with_category_id != null ? (cat.replace_count ?? 1) : 0),
+    replaceCount: String(cat?.replace_with_category_id != null ? (cat.replace_count ?? 1) : 1),
     replaceWithCategoryId: cat?.replace_with_category_id ? String(cat.replace_with_category_id) : "",
   };
 }
@@ -820,6 +821,36 @@ function GradeInterval({ interval, speculationMode = false, onFill, onClear }) {
   );
 }
 
+function speculativeChangeDetails(course, scores) {
+  const changes = [];
+  for (const category of course?.categories || []) {
+    for (const assignment of category.assignments || []) {
+      if (!Object.prototype.hasOwnProperty.call(scores, assignment.id)) continue;
+      const next = scores[assignment.id];
+      const name = `${category.name} / ${assignment.name}`;
+      if (next && typeof next === "object" && next.composite) {
+        const oldItems = assignment.composite?.items || [];
+        const newItems = next.composite.items || [];
+        let found = false;
+        newItems.forEach((item, index) => {
+          const old = oldItems[index];
+          if (String(old?.score ?? "") === String(item.score ?? "")) return;
+          changes.push({ assignmentId: assignment.id, pointsBased: next.composite.mode === "points" || assignment.composite?.mode === "points", category: category.name, assignment: `${assignment.name} / ${item.name || `Part ${index + 1}`}`, name: `${name} / ${item.name || `Part ${index + 1}`}`, oldScore: old?.score || "—", newScore: item.score || "—", oldPercent: compositeItemPercent(old?.score, assignment.composite?.mode), newPercent: compositeItemPercent(item.score, next.composite.mode) });
+          found = true;
+        });
+        if (!found) {
+          const updated = speculativeAssignment(assignment, next, category, course.grading_mode);
+          changes.push({ assignmentId: assignment.id, pointsBased: course.grading_mode === "points" || category.aggregation === "points_ratio", category: category.name, assignment: assignment.name, name, oldScore: assignment.display || assignment.score_input || "—", newScore: updated.display || "—", oldPercent: assignmentPercent(assignment), newPercent: assignmentPercent(updated) });
+        }
+      } else {
+        const updated = speculativeAssignment(assignment, next, category, course.grading_mode);
+        changes.push({ assignmentId: assignment.id, pointsBased: course.grading_mode === "points" || category.aggregation === "points_ratio", category: category.name, assignment: assignment.name, name, oldScore: assignment.display || assignment.score_input || "—", newScore: String(next ?? "").trim() || "—", oldPercent: assignmentPercent(assignment), newPercent: assignmentPercent(updated) });
+      }
+    }
+  }
+  return changes;
+}
+
 function speculativeCourseFromScores(course, scores) {
   if (!course || !Object.keys(scores).length) return course;
   const mappedCategories = (course.categories || []).map((category) => ({
@@ -1004,7 +1035,11 @@ function GradeHeroMeta({ letter, qualityPoints, score, showScore, struck = false
   );
 }
 
-function SpeculationSummaryReporter({ summary, onChange }) {
+const EMPTY_SPECULATION_OBJECT = {};
+const EMPTY_SPECULATION_SET = new Set();
+
+function SpeculationSummaryReporter({ summary, onChange, projection, courseId, onProjection }) {
+  useEffect(() => { onProjection?.(courseId, projection); }, [onProjection, courseId, JSON.stringify(projection)]);
   useEffect(() => {
     onChange?.(summary);
   }, [onChange, summary?.letter, summary?.percentText, summary?.speculative, summary?.tone]);
@@ -1074,7 +1109,7 @@ function ClassLabelsPicker({ course, classLabels, selectedLabels, onLabelsChange
   );
 }
 
-export default function Gradebook({ onChange, colorAssignmentGrades = true, flags = [], classLabels = [], courseLabels = {}, onAppearanceChange, colorFlaggedAssignments = false, readableTextBackground = true, gradebookId = "default", semesterTitles = [], speculationMode = false, onSpeculationSummaryChange, highSchoolMode = false, academicPeriodNames = {}, highSchoolTerms = [], highSchoolTermsByPeriod = {}, classType = "alphanumeric", weightedGpa = false, showPossibleGradeRange = true }) {
+export default function Gradebook({ onChange, colorAssignmentGrades = true, flags = [], classLabels = [], courseLabels = {}, onAppearanceChange, colorFlaggedAssignments = false, readableTextBackground = true, gradebookId = "default", semesterTitles = [], speculationMode = false, onSpeculationSummaryChange, highSchoolMode = false, academicPeriodNames = {}, highSchoolTerms = [], highSchoolTermsByPeriod = {}, classType = "alphanumeric", weightedGpa = false, showPossibleGradeRange = true, speculationData, speculationOverride, onSpeculationFieldChange, onSpeculationProjectionChange, targetGp = 4 }) {
   const showScore = useShowScore();
   const { warning, push } = useToasts();
   const { id } = useParams();
@@ -1099,9 +1134,12 @@ export default function Gradebook({ onChange, colorAssignmentGrades = true, flag
   const [aggOptions, setAggOptions] = useState(DEFAULT_AGG_OPTIONS);
   const [categoryModal, setCategoryModal] = useState(null);
   const [dragCatId, setDragCatId] = useState(null);
-  const [speculativeScores, setSpeculativeScores] = useState({});
-  const [speculativeBulkAssignmentIds, setSpeculativeBulkAssignmentIds] = useState(new Set());
-  const [speculativeBulkBaseScores, setSpeculativeBulkBaseScores] = useState({});
+  const speculativeScores = speculationData?.scores || EMPTY_SPECULATION_OBJECT;
+  const speculativeBulkAssignmentIds = speculationData?.bulkIds || EMPTY_SPECULATION_SET;
+  const speculativeBulkBaseScores = speculationData?.bulkBase || EMPTY_SPECULATION_OBJECT;
+  const setSpeculativeScores = (value) => onSpeculationFieldChange?.(id, "scores", value);
+  const setSpeculativeBulkAssignmentIds = (value) => onSpeculationFieldChange?.(id, "bulkIds", value);
+  const setSpeculativeBulkBaseScores = (value) => onSpeculationFieldChange?.(id, "bulkBase", value);
   const [speculativeClearVersion, setSpeculativeClearVersion] = useState(0);
   const dragCatIdRef = useRef(null);
   const dragStartOrderRef = useRef(null);
@@ -1110,6 +1148,7 @@ export default function Gradebook({ onChange, colorAssignmentGrades = true, flag
   const handledAssignmentHashRef = useRef("");
   const gradingMenuRef = useRef(null);
   const settingsTileRef = useRef(null);
+  const loadSequence = useRef(0);
 
   function collegeSemesterName(semester) {
     if (!semester) return "Semester";
@@ -1134,13 +1173,6 @@ export default function Gradebook({ onChange, colorAssignmentGrades = true, flag
     return fallbackSeason || semester.name || "Term";
   }
 
-  useEffect(() => {
-    if (!speculationMode) {
-      setSpeculativeScores({});
-      setSpeculativeBulkAssignmentIds(new Set());
-      setSpeculativeBulkBaseScores({});
-    }
-  }, [speculationMode]);
 
   useEffect(() => {
     if (!showGradingMenu) return undefined;
@@ -1162,12 +1194,24 @@ export default function Gradebook({ onChange, colorAssignmentGrades = true, flag
   }
 
   async function load() {
-    const [c, s, m, allCourses] = await Promise.all([api.course(id), api.semesters(), api.meta(), api.courses()]);
+    const sequence = ++loadSequence.current;
+    const courseRequest = api.course(id).then((c) => {
+      if (sequence === loadSequence.current && !highSchoolMode) {
+        setCourse(c);
+        setCreditsDraft(String(c.credits ?? ""));
+      }
+      return c;
+    });
+    const [c, s, m, allCourses] = await Promise.all([courseRequest, api.semesters(), api.meta(), api.courses()]);
+    if (sequence !== loadSequence.current) return;
     const orderedSemesters = highSchoolMode ? s : sortSemesters(s, semesterTitles);
     const displayCodes = buildCourseDisplayCodes(orderedSemesters, allCourses, semesterTitles);
-    setCourse({ ...c, display_code: displayCodes.get(c.id) || c.display_code });
+    if (highSchoolMode) setCourse({ ...c, display_code: displayCodes.get(c.id) || c.display_code });
+    else setCourse((current) => current && String(current.id) === String(c.id)
+      ? { ...current, display_code: displayCodes.get(c.id) || current.display_code }
+      : current);
     setAllCourses(allCourses);
-    setCreditsDraft(String(c.credits ?? ""));
+    if (highSchoolMode) setCreditsDraft(String(c.credits ?? ""));
     setSemesters(orderedSemesters);
     setProfiles(m.scale_profiles || []);
     setPresets(m.scale_presets || []);
@@ -1177,7 +1221,10 @@ export default function Gradebook({ onChange, colorAssignmentGrades = true, flag
   }
 
   useEffect(() => {
+    setCourse(null);
+    setError("");
     load().catch((err) => setError(err.message));
+    return () => { loadSequence.current += 1; };
   }, [highSchoolMode, id, semesterTitles]);
 
   function relatedHighSchoolCourses() {
@@ -1561,7 +1608,7 @@ export default function Gradebook({ onChange, colorAssignmentGrades = true, flag
     ...actualGradeCourse,
     percent: displayCoursePercent,
     ...(speculationPreview ? { natural_score: null } : {}),
-  });
+  }, targetGp);
   const examTableSpeculative = speculationPreview && (() => {
     if (course.grading_mode !== "points" || examCatId == null) return true;
     const originalExamCategory = course.categories.find((category) => category.id === examCatId);
@@ -1585,7 +1632,8 @@ export default function Gradebook({ onChange, colorAssignmentGrades = true, flag
     ? course.pass_fail_override != null
     : course.gp_override != null;
   const showOverride = hasOverride && !speculationMode;
-  const displayedLetter = speculationMode ? trueGrade.letter : course.letter;
+  const hypotheticalOverride = speculationMode && speculationOverride !== undefined ? previewCourse(displayCourse, { override: speculationOverride }, targetGp) : null;
+  const displayedLetter = hypotheticalOverride ? hypotheticalOverride.letter : speculationMode ? trueGrade.letter : course.letter;
   const displayedLetterRank = displayCourse.credit_mode === "pass_fail"
     ? null
     : displayCourse.scale?.find((row) => row.letter === displayedLetter)?.min_percent;
@@ -1715,7 +1763,7 @@ export default function Gradebook({ onChange, colorAssignmentGrades = true, flag
 
   return (
     <div className={speculationMode ? "gradebook speculation-mode" : "gradebook"}>
-      <SpeculationSummaryReporter summary={speculationSummary} onChange={onSpeculationSummaryChange} />
+      <SpeculationSummaryReporter summary={speculationSummary} onChange={onSpeculationSummaryChange} courseId={id} onProjection={onSpeculationProjectionChange} projection={speculationPreview ? { changes: speculativeChangeDetails(course, speculativeScores), percent: displayCoursePercent, letter: trueGrade.letter, base_quality_points: trueGrade.qualityPoints, quality_points: trueGrade.qualityPoints, natural_quality_points: trueGrade.qualityPoints, natural_letter: trueGrade.letter, score: trueGrade.score, natural_score: trueGrade.score, gp_override: null, pass_fail_override: null } : null} />
       <div className="gradebook-header">
         <div className="gradebook-header-title">
           <p className="muted">
@@ -1881,14 +1929,14 @@ export default function Gradebook({ onChange, colorAssignmentGrades = true, flag
               <GradeHeroMeta
                 key={course.id}
                 letter={displayedLetter}
-                qualityPoints={showOverride || displayCourse.credit_mode === "pass_fail" ? displayCourse.quality_points : trueGrade.qualityPoints}
-                score={showOverride || displayCourse.credit_mode === "pass_fail" ? displayCourse.score : trueGrade.score}
+                qualityPoints={hypotheticalOverride ? hypotheticalOverride.quality_points : showOverride || displayCourse.credit_mode === "pass_fail" ? displayCourse.quality_points : trueGrade.qualityPoints}
+                score={hypotheticalOverride ? hypotheticalOverride.score : showOverride || displayCourse.credit_mode === "pass_fail" ? displayCourse.score : trueGrade.score}
                 showScore={showScore}
                 tone={speculationMode ? actualGradeTone : courseGradeClass(course)}
                 isPassFail={displayCourse.credit_mode === "pass_fail"}
                 showPassFailMetrics={showFailingPassFailMetrics}
                 overrideLabel={showOverride}
-                speculative={speculationPreview}
+                speculative={speculationPreview || Boolean(hypotheticalOverride)}
                 rank={displayedLetterRank}
                 settingsTileRef={settingsTileRef}
                 animateGrade={!speculationMode && !gradeOverrideSet}
@@ -3638,7 +3686,7 @@ function AssignmentActionMenu({ composite, disabled = false, bonusEligible, isBo
           {flags.length ? (
             <div className="assignment-kebab-tooltip-row">
               <div className="assignment-flag-action" role="group" aria-label="Assignment flags">
-                <span>Add Flag:</span>
+                <span>{assignedFlagIds.length ? "Change Flag:" : "Add Flag:"}</span>
                 <select
                   className="select"
                   value=""

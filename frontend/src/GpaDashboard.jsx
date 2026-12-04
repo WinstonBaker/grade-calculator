@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, dashboardCourseGradeClass, fmtDelta, fmtGpa, fmtPct, fmtScore, letterClass, passFailGradeIsFailing, scoreClass } from "./api";
+import { api, dashboardCourseGradeClass, fmtDelta, fmtGpa, fmtPct, fmtScore, letterClass, passFailGradeIsFailing, scoreClass, termScore } from "./api";
 import { Tooltip, useCreditTerms, useGpaBasis, useShowScore } from "./creditLabel.jsx";
 import { useAnimatedNumber } from "./useAnimatedNumber";
 import { ExamImpactStats } from "./ExamImpact.jsx";
@@ -12,7 +12,7 @@ function AnimatedValue({ value, format, integerFrames = false }) {
   return <>{format(animated)}</>;
 }
 
-const fmtAnimatedScore = (value) => fmtScore(value == null ? null : Number(Number(value).toFixed(2)));
+const fmtAnimatedScore = (value) => fmtScore(value == null ? null : Number(Number(value).toFixed(4)));
 const fmtAnimatedHundredth = (value) => fmtScore(value == null ? null : Number(Number(value).toFixed(2)));
 const fmtUnitValue = (value) => {
   const number = Number(value);
@@ -311,7 +311,7 @@ function highSchoolScoreForCourses(courses, termCount, targetGp = 4) {
   return graded.reduce((sum, item) => {
     const units = item.count / termCount;
     const qualityPoints = item.final.base_quality_points ?? item.final.quality_points;
-    return sum + Math.round((Number(qualityPoints) - Number(targetGp)) * 3) * units;
+    return sum + termScore(qualityPoints, units, targetGp);
   }, 0);
 }
 
@@ -1756,7 +1756,7 @@ function ClassLabelStats({ terms, classLabels = [], courseLabels = {}, letterOrd
           credits: useCredits && highSchoolMode ? units : (useCredits ? Number(course?.credits) || 0 : 1),
           units,
           score: highSchoolMode && baseQualityPoints != null
-            ? Math.round((Number(baseQualityPoints) - Number(targetGp)) * 3) * units
+            ? termScore(baseQualityPoints, units, targetGp)
             : Number(course?.score) || 0,
         };
       });
@@ -2649,7 +2649,7 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
           period: periodLabels.get(String(course.period)) || String(course.period || "—"),
           semester: periodLabels.get(String(course.period)) || String(course.period || "—"),
           score: Number.isFinite(qualityPoints) && Number.isFinite(target)
-            ? Math.round((qualityPoints - target) * 3) * units
+            ? termScore(qualityPoints, units, target)
             : 0,
         };
       });
@@ -2835,7 +2835,7 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
           displayCode: finalCourse.code,
           included: group.included,
           score: finalCourse.quality_points != null
-            ? Math.round((Number(finalCourse.quality_points) - Number(data.target_gp ?? 4)) * 3) * units
+            ? termScore(finalCourse.quality_points, units, Number(data.target_gp ?? 4))
             : null,
           gpa_units: units,
           semesterOrder: group.latestCourse.semesterOrder,
@@ -3008,7 +3008,7 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
 
   return (
     <>
-      <div className="topbar">
+      <div className="topbar gpa-dashboard-topbar">
         <div>
           <h1>GPA Dashboard</h1>
         </div>
@@ -3128,7 +3128,7 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
                 : "How far your classes sit above or below your target letter (A = 4.000). Each class adds about (Grade Point − Target GPA) × credits × 3. Positive means your GPA is greater than target, and negative means your GPA is less than target. For example, if you have a target GPA of 4.0 and a score of +20, you can get 20 credits of A− (−20 score) and still have a 4.0."} />
             </div>
             <div className={`value ${scoreClass(overallScore)}`}>
-              <AnimatedValue value={hasClasses ? overallScore : null} integerFrames={!highSchoolMode && !classBasis} format={fmtAnimatedScore} />
+              <AnimatedValue value={hasClasses ? overallScore : null} format={fmtAnimatedScore} />
             </div>
           </div>
         ) : null}

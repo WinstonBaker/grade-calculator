@@ -1,7 +1,9 @@
+import CrystalBall from "./CrystalBall.svg";
+import { previewCourse } from "./speculation.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { api, courseGradeClass, fmtGpa, fmtPct, fmtScore, gradeFromPercent, gpOptions, gpSelectValue, letterClass, roundPercentForCalculation, scoreClass } from "./api";
+import { api, courseGradeClass, fmtGpa, fmtPct, fmtScore, gradeFromPercent, gpOptions, gpSelectValue, letterClass, roundPercentForCalculation, scoreClass, termScore } from "./api";
 import { Tooltip, useCreditTerms, useShowScore } from "./creditLabel.jsx";
 import ExamImpactTable, { ExamImpactStats } from "./ExamImpact.jsx";
 import { useToasts } from "./notifications.jsx";
@@ -110,7 +112,41 @@ function HighSchoolEditModeToggle({ value, onChange, weightedGpa, ariaLabel = "E
   );
 }
 
-export default function CourseList({ semesters, academicPeriods = [], onChange, flags = [], classLabels = [], courseLabels = {}, onAppearanceChange, onAcademicPeriodDelete, classType = "alphanumeric", gradebookType = "college", semesterTitles = [], highSchoolTerms: configuredHighSchoolTerms, highSchoolTermWeights = {}, highSchoolOverallRoundingByPeriod = {}, weightedGpa = false, termLabel = "Semester", termNames = {}, academicYearKey, academicPeriodName, onAcademicPeriodChange, onSemesterCreated, dataLoaded = true, gradebookId = null, colorAssignmentGrades = true, primaryColor }) {
+function SpeculationChanges({ courses, savedCourses, scenarios, gradebookId, colorAssignmentGrades }) {
+  const changed = courses.filter((course) => course.scenarioEdited);
+  if (!changed.length) return null;
+  const nameWidth = Math.min(30, Math.max(15, ...changed.flatMap((course) => [String(course.display_code || course.code || "").length, ...(scenarios[course.id]?.projection?.changes || []).map((change) => String(change.name || "").length)])));
+  const hasPointsChanges = changed.some((course) => (scenarios[course.id]?.projection?.changes || []).some((change) => change.pointsBased));
+  const categoryWidth = Math.min(14, Math.max(0, ...changed.flatMap((course) => (scenarios[course.id]?.projection?.changes || []).map((change) => String(change.category || "").length))));
+  const grade = (course, markOverride = false) => `${course.percent == null ? "—" : `${fmtPct(course.percent)}%`} (${course.letter || "—"})${markOverride && (course.gp_override != null || course.pass_fail_override != null) ? "*" : ""}`;
+  const overrideGrade = (course) => {
+    const points = course.gp_override === -1 ? null : course.base_quality_points ?? course.quality_points;
+    return points == null ? course.letter || "—" : `${course.letter || "—"} (${fmtGpa(points)})`;
+  };
+  return <div className="stat speculation-changes-card" tabIndex={0} aria-describedby="speculation-changes-details">
+    <div className="label">Speculations</div>
+    <span className="speculation-changes-dots" aria-hidden="true"><i /><i /><i /></span>
+    <span className="speculation-icon speculation-changes-icon" style={{ "--speculation-icon-url": `url("${CrystalBall}")` }} aria-hidden="true" />
+    <div className="flag-summary-popover speculation-changes-popover" id="speculation-changes-details" role="tooltip" style={{ "--speculation-name-width": `${nameWidth}ch`, "--speculation-category-width": `${categoryWidth}ch`, "--speculation-grade-width": hasPointsChanges ? "168px" : "112px" }}>
+      <div className="speculation-changes-header"><span>Class / Assignment</span><span>Old grade</span><span></span><span>New grade</span><span>Δ Score</span></div>
+      {changed.map((course) => {
+        const original = savedCourses.find((item) => String(item.id) === String(course.id));
+        if (!original) return null;
+        const scenario = scenarios[course.id] || {};
+        const assignmentScore = (value, percent, pointsBased) => <> {value}{pointsBased && value !== "—" && percent != null && Number.isFinite(Number(percent)) ? ` = ${Number(percent).toFixed(1)}%` : ""}</>;
+        const assignmentTone = (percent) => colorAssignmentGrades && percent != null ? letterClass(gradeFromPercent(percent, original.scale).letter) : "";
+        const delta = course.score == null || original.score == null ? null : Number(course.score) - Number(original.score);
+        return <section className="speculation-changes-group" key={course.id}>
+          <div className="speculation-changes-course"><Link to={`/courses/${course.id}?gradebook=${encodeURIComponent(gradebookId)}`}>{course.display_code || course.code}</Link><span className={courseGradeClass(original)}>{grade(original)}</span><span aria-hidden="true">→</span><span className={courseGradeClass(course)}>{grade(course, true)}</span><span className={scoreClass(delta)}>{fmtScore(delta)}</span></div>
+          {Object.prototype.hasOwnProperty.call(scenario, "override") ? <div className="speculation-changes-assignment"><span>Grade override</span><span className={colorAssignmentGrades ? letterClass(original.letter) : ""}>{overrideGrade(original)}</span><span aria-hidden="true">→</span><span className={colorAssignmentGrades ? letterClass(course.letter) : ""}>{overrideGrade(course)}</span><span></span></div> : null}
+          {(scenario.projection?.changes || []).map((change, index, changes) => <div className="speculation-changes-assignment" key={`${change.name}-${index}`}><Link to={`/courses/${course.id}?gradebook=${encodeURIComponent(gradebookId)}#assignment-${change.assignmentId}`}>{change.category ? <><span className="speculation-category-name">{changes[index - 1]?.category === change.category ? "" : change.category}</span><span className="speculation-assignment-name">/ {change.assignment}</span></> : change.name}</Link><span className={`${assignmentTone(change.oldPercent)} ${change.oldScore === "—" ? "speculation-empty-score" : ""}`}>{assignmentScore(change.oldScore, change.oldPercent, change.pointsBased)}</span><span aria-hidden="true">→</span><span className={`${assignmentTone(change.newPercent)} ${change.newScore === "—" ? "speculation-empty-score" : ""}`}>{assignmentScore(change.newScore, change.newPercent, change.pointsBased)}</span><span></span></div>)}
+        </section>;
+      })}
+    </div>
+  </div>;
+}
+
+export default function CourseList({ semesters, academicPeriods = [], onChange, flags = [], classLabels = [], courseLabels = {}, onAppearanceChange, onAcademicPeriodDelete, classType = "alphanumeric", gradebookType = "college", semesterTitles = [], highSchoolTerms: configuredHighSchoolTerms, highSchoolTermWeights = {}, highSchoolOverallRoundingByPeriod = {}, weightedGpa = false, termLabel = "Semester", termNames = {}, academicYearKey, academicPeriodName, onAcademicPeriodChange, onSemesterCreated, dataLoaded = true, gradebookId = null, colorAssignmentGrades = true, primaryColor, speculationMode = false, speculationCourses = {}, onSpeculationOverride, targetGp = 4 }) {
   const creditTerms = useCreditTerms();
   const showScore = useShowScore();
   const periodLabel = String(termLabel || "Term").trim() || "Term";
@@ -119,7 +155,8 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
   const location = useLocation();
   const [params] = useSearchParams();
   const semesterId = params.get("term") || params.get("semester");
-  const [courses, setCourses] = useState([]);
+  const [savedCourses, setCourses] = useState([]);
+  const courses = useMemo(() => speculationMode ? savedCourses.map((course) => previewCourse(course, speculationCourses[course.id], targetGp)) : savedCourses, [savedCourses, speculationMode, speculationCourses, targetGp]);
   const [loadedSemesterId, setLoadedSemesterId] = useState(null);
   const scrolledLocation = useRef(null);
   const [allCourses, setAllCourses] = useState([]);
@@ -269,16 +306,24 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
 
   async function load() {
     const sequence = ++loadSequence.current;
-    const [data, allCourses, gpa] = await Promise.all([api.courses({
+    const courseRequest = api.courses({
       semester_id: overallView ? undefined : (semesterId || undefined),
       sort: apiSortKey(sort),
       desc,
-    }), api.courses(), api.gpa()]);
+    }).then((data) => {
+      if (sequence === loadSequence.current && !isHighSchool) {
+        setCourses(data);
+        setLoadedSemesterId(semesterId);
+      }
+      return data;
+    });
+    const [data, allCourses, gpa] = await Promise.all([courseRequest, api.courses(), api.gpa()]);
     if (sequence !== loadSequence.current) return;
     setGpaSettings(gpa);
     const displayCodes = buildCourseDisplayCodes(semesters, allCourses, semesterTitles);
     setAllCourses(allCourses);
-    setCourses(data.map((course) => ({ ...course, display_code: displayCodes.get(course.id) || course.display_code })));
+    if (isHighSchool) setCourses(data.map((course) => ({ ...course, display_code: displayCodes.get(course.id) || course.display_code })));
+    else setCourses((current) => current.map((course) => ({ ...course, display_code: displayCodes.get(course.id) || course.display_code })));
     setLoadedSemesterId(semesterId);
   }
 
@@ -304,6 +349,7 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
       setAllCourses([]);
     }
     load().catch(console.error);
+    return () => { loadSequence.current += 1; };
   }, [semesterId, sort, desc, overallView, gradebookQuery, semesterTitles, semesters]);
 
   useEffect(() => {
@@ -430,6 +476,7 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
   async function setOverride(courseId, raw) {
     const course = courses.find((item) => item.id === courseId);
     if (!course) return;
+    if (speculationMode) { onSpeculationOverride?.(courseId, raw); return; }
     setOverrideDrafts((current) => ({ ...current, [courseId]: raw }));
     try {
       const updated = course.credit_mode === "pass_fail"
@@ -673,8 +720,8 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
     if (!Number.isFinite(numeric) || !Number.isFinite(cap)) return value;
     return Math.min(numeric, cap);
   };
-  const termGpa = (() => {
-    const graded = gradedCourses;
+  const calculateTermGpa = (items) => {
+    const graded = items.filter((course) => course.quality_points != null && course.gp_override !== -1);
     if (!graded.length) return null;
     const units = (course) => gpaSettings.gpa_basis === "classes" ? 1 : Number(course.credits) || 0;
     const totalUnits = graded.reduce((sum, course) => sum + units(course), 0);
@@ -683,9 +730,9 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
     // GP override. High-school terms expose the corresponding unweighted
     // effective value as `base_quality_points`.
     return capGpa(graded.reduce((sum, course) => sum + Number(course.base_quality_points ?? course.quality_points) * units(course), 0) / totalUnits);
-  })();
-  const termWgpa = weightedGpa ? (() => {
-    const graded = gradedCourses;
+  };
+  const calculateTermWgpa = (items) => {
+    const graded = items.filter((course) => course.quality_points != null && course.gp_override !== -1);
     if (!graded.length) return null;
     const units = (course) => gpaSettings.gpa_basis === "classes" ? 1 : Number(course.credits) || 0;
     const totalUnits = graded.reduce((sum, course) => sum + units(course), 0);
@@ -695,11 +742,23 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
       const points = cappedWeightedQualityPoints(course, isHighSchool, cap);
       return sum + points * units(course);
     }, 0) / totalUnits;
-  })() : null;
+  };
+  const termGpa = calculateTermGpa(courses);
+  const termWgpa = weightedGpa ? calculateTermWgpa(courses) : null;
+  const hasScenario = speculationMode && courses.some((course) => course.scenarioEdited);
+  const gpaChanged = hasScenario && fmtGpa(termGpa) !== fmtGpa(calculateTermGpa(savedCourses));
+  const wgpaChanged = hasScenario && fmtGpa(termWgpa) !== fmtGpa(calculateTermWgpa(savedCourses));
+  const scenarioScore = hasScenario ? courses.reduce((sum, course) => sum + (Number(course.score) || 0), 0) : current.term_score;
+  const scoreChanged = hasScenario && fmtScore(scenarioScore) !== fmtScore(current.term_score);
+  const scoreTone = scoreClass(scenarioScore == null ? null : Number(fmtScore(scenarioScore)));
+  const countedUnits = (items) => items.reduce((sum, course) => sum + (course.gp_override !== -1 && (course.quality_points != null || course.letter != null) ? (gpaSettings.gpa_basis === "classes" ? 1 : Number(course.credits) || 0) : 0), 0);
+  const scenarioCredits = hasScenario ? (Number(current.term_credits) || 0) + countedUnits(courses) - countedUnits(savedCourses) : current.term_credits ?? 0;
+  const creditsChanged = hasScenario && Math.abs(scenarioCredits - (Number(current.term_credits) || 0)) > 1e-9;
+  const classesChanged = hasScenario && gradedCourses.length !== savedCourses.filter((course) => course.quality_points != null && course.gp_override !== -1).length;
 
   return (
-    <>
-      <div className="topbar">
+    <div className={speculationMode ? "semester-speculation-mode" : undefined} onKeyDownCapture={(event) => { if (speculationMode && event.key !== "Tab" && event.key !== "Escape" && event.target.matches("button, input, select, textarea") && !event.target.matches("select.override-select, .speculation-changes-button, .flag-summary-button")) event.preventDefault(); }} onPasteCapture={(event) => { if (speculationMode && !event.target.matches("select.override-select")) event.preventDefault(); }}>
+      <div className="topbar semester-topbar">
         <div>
           <div className="gradebook-title-row">
             <h1>{isHighSchool ? (academicPeriodName || `${currentAcademicYearKey}–${String(Number(currentAcademicYearKey) + 1).slice(-2)}`) : displaySemesterName(current)}</h1>
@@ -756,29 +815,29 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
         </div>
       </div>
 
-      <div className={`grid-stats semester-stats ${isHighSchool ? "high-school-semester-stats" : ""}`}>
+      <div className={`grid-stats semester-stats ${isHighSchool ? "high-school-semester-stats" : ""} ${hasScenario ? "has-speculation-changes" : ""} ${weightedGpa ? "has-weighted-gpa" : ""}`}>
         <div className="stat">
           <div className="label">{periodLabel} GPA</div>
-          <div className="value">{fmtGpa(termGpa)}</div>
+          <div className={`value ${gpaChanged ? "speculative-grade" : ""}`}>{fmtGpa(termGpa)}</div>
         </div>
         {weightedGpa ? (
           <div className="stat">
             <div className="label">{periodLabel} WGPA</div>
-            <div className="value">{fmtGpa(termWgpa)}</div>
+            <div className={`value ${wgpaChanged ? "speculative-grade" : ""}`}>{fmtGpa(termWgpa)}</div>
           </div>
         ) : null}
         {showScore ? (
           <div className="stat">
             <div className="label">{periodLabel} Score</div>
-            <div className={`value ${scoreClass(current.term_score)}`}>
-              {fmtScore(current.term_score)}
+            <div className={`value ${scoreTone} ${scoreChanged ? "speculative-grade" : ""}`}>
+              {fmtScore(scenarioScore)}
             </div>
           </div>
         ) : null}
         {isHighSchool ? (
           <div className="stat stat-info-hover" tabIndex={0} aria-describedby={`semester-classes-info-${current.id}`}>
             <div className="label">{periodLabel} Classes</div>
-            <div className="value mono">{gradedCourses.length}</div>
+            <div className={`value mono ${classesChanged ? "speculative-grade" : ""}`}>{gradedCourses.length}</div>
             <p className="stat-info-hover-bubble" id={`semester-classes-info-${current.id}`} role="note">
               <span>Total units: {Number(termUnitTotal.toFixed(3)).toString()}</span>
               {termUnitBreakdown.length ? termUnitBreakdown.map((row) => (
@@ -789,7 +848,7 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
         ) : (
           <div className="stat stat-info-hover" tabIndex={0} aria-describedby={`semester-credits-info-${current.id}`}>
             <div className="label">{periodLabel} {creditTerms.plural}</div>
-            <div className="value mono">{current.term_credits ?? 0}</div>
+            <div className={`value mono ${creditsChanged ? "speculative-grade" : ""}`}>{Number(scenarioCredits.toFixed(6))}</div>
             <p className="stat-info-hover-bubble" id={`semester-credits-info-${current.id}`} role="note">
               <span>Affects GPA: {current.term_affects_gpa_credits ?? current.term_gpa_credits ?? 0} {creditTerms.plural}</span>
               <span>Credit Only: {current.term_credit_only_credits ?? Math.max(0, (current.term_credits ?? 0) - (current.term_gpa_credits ?? 0))} {creditTerms.plural}</span>
@@ -799,6 +858,7 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
             </p>
           </div>
         )}
+        {hasScenario ? <SpeculationChanges courses={courses} savedCourses={savedCourses} scenarios={speculationCourses} gradebookId={gradebookQuery} colorAssignmentGrades={colorAssignmentGrades} /> : null}
         {flaggedSemesterItems.length ? (
           <div className="semester-flag-summary">
             <FlagSummaryButton items={flaggedSemesterItems} flags={flags} semester gradebookId={gradebookQuery} />
@@ -906,7 +966,7 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
                     </button>
                   </th>
                 ))}
-                {!isHighSchool ? <th>Override {courses.some((course) => course.gp_override != null || course.pass_fail_override != null) && <button type="button" className="clear-semester-overrides" aria-label="Clear all overrides in this semester" title="Clear all overrides in this semester" disabled={clearingOverrides} onClick={clearSemesterOverrides}>×</button>}</th> : null}
+                {!isHighSchool || speculationMode ? <th>Override {!speculationMode && courses.some((course) => course.gp_override != null || course.pass_fail_override != null) && <button type="button" className="clear-semester-overrides" aria-label="Clear all overrides in this semester" title="Clear all overrides in this semester" disabled={clearingOverrides} onClick={clearSemesterOverrides}>×</button>}</th> : null}
                 <th />
               </tr>
             </thead>
@@ -919,22 +979,22 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
                       : `/courses/${c.id}?gradebook=${encodeURIComponent(gradebookQuery)}`}
                     >{c.display_code || c.code}</Link>
                   </td>
-                  <td className={`mono ${c.gp_override === -1 ? "letter-neutral" : courseGradeClass(c)}`}>{fmtPct(c.percent)}</td>
+                  <td className={`mono ${c.scenarioEdited ? "speculative-grade" : ""} ${c.gp_override === -1 ? "letter-neutral" : courseGradeClass(c)}`}>{fmtPct(c.percent)}</td>
                   {gpaSettings.gpa_basis !== "classes" ? <td className="mono">{c.gp_override === -1 ? "—" : c.credits}</td> : null}
                   <td>
                     <span className="course-letter-display">
-                      <span className={`letter ${c.gp_override === -1 ? "letter-neutral" : courseGradeClass(c)}`}>
+                      <span className={`letter ${c.scenarioEdited ? "speculative-grade" : ""} ${c.gp_override === -1 ? "letter-neutral" : courseGradeClass(c)}`}>
                         {c.letter || "—"}
                       </span>
                       {c.gp_override != null || c.pass_fail_override != null ? <span className="grade-override-marker" aria-label="Grade overridden">*</span> : null}
                     </span>
                   </td>
-                  <td className={`mono ${c.gp_override != null || c.pass_fail_override != null ? "course-overridden-value" : ""}`.trim()}>{fmtGpa(c.gp_override === -1 ? null : c.gp_override ?? c.base_quality_points ?? c.natural_quality_points ?? c.quality_points)}</td>
-                  {weightedGpa ? <td className={`mono ${isNeutralWeightedGp(c, c.base_quality_points ?? c.natural_quality_points ?? c.quality_points, weightedQualityPoints(c, isHighSchool)) ? "weighted-gp-neutral" : ""}`}>{fmtGpa(c.gp_override === -1 ? null : weightedQualityPoints(c, isHighSchool))}</td> : null}
+                  <td className={`mono ${c.scenarioEdited ? "speculative-grade" : ""}`}>{fmtGpa(c.gp_override === -1 ? null : c.gp_override ?? c.base_quality_points ?? c.natural_quality_points ?? c.quality_points)}{c.gp_override != null || c.pass_fail_override != null ? <span className="grade-override-marker numeric-override-marker" aria-label="Grade overridden">*</span> : null}</td>
+                  {weightedGpa ? <td className={`mono ${c.scenarioEdited ? "speculative-grade" : ""} ${isNeutralWeightedGp(c, c.base_quality_points ?? c.natural_quality_points ?? c.quality_points, weightedQualityPoints(c, isHighSchool)) ? "weighted-gp-neutral" : ""}`}>{fmtGpa(c.gp_override === -1 ? null : weightedQualityPoints(c, isHighSchool))}{c.gp_override != null || c.pass_fail_override != null ? <span className="grade-override-marker numeric-override-marker" aria-label="Grade overridden">*</span> : null}</td> : null}
                   {showScore ? (
-                    <td className={`mono ${scoreClass(c.score)} ${c.gp_override != null || c.pass_fail_override != null ? "course-overridden-value" : ""}`.trim()}>{fmtScore(c.score)}</td>
+                    <td className={`mono ${c.scenarioEdited ? "speculative-grade" : ""} ${scoreClass(c.score)}`}>{fmtScore(c.score)}{c.gp_override != null || c.pass_fail_override != null ? <span className="grade-override-marker numeric-override-marker" aria-label="Grade overridden">*</span> : null}</td>
                   ) : null}
-                  {!isHighSchool ? <td>
+                  {!isHighSchool || speculationMode ? <td>
                     {(() => {
                       const overrideValue = Object.prototype.hasOwnProperty.call(overrideDrafts, c.id) ? overrideDrafts[c.id] : c.credit_mode === "pass_fail"
                         ? (c.pass_fail_override || "")
@@ -1070,7 +1130,7 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
         />
         <ExamImpactTable courses={courses} onPatch={patchExamCats} gradebookId={gradebookId} />
       </section>
-    </>
+    </div>
   );
 }
 
@@ -1202,7 +1262,7 @@ function HighSchoolOverallView({ academicPeriodName, academicYearKey, terms, sem
         + (Number(rawWeightedGp) - Number(unweightedGp));
     const overallScore = unweightedGp == null
       ? null
-      : Math.round((Number(unweightedGp) - Number(gpaSettings.target_gp ?? 4)) * 3) * Number(classCredit || 0);
+      : termScore(unweightedGp, Number(classCredit || 0), Number(gpaSettings.target_gp ?? 4));
     return { row, entries: termEntries, aggregatePercent: backendClass?.percent ?? backendClass?.overall_percent ?? aggregatePercent, calculatedPercent, representative, grade, unweightedGp, weightedGp, overallScore, classCredit, override };
   });
   const graded = rollups.filter((item) => item.unweightedGp != null);
@@ -1212,7 +1272,7 @@ function HighSchoolOverallView({ academicPeriodName, academicYearKey, terms, sem
   const semesterWgpa = weightedGpa && graded.length ? graded.reduce((sum, item) => sum + Number(item.weightedGp), 0) / graded.length : null;
   const targetGp = Number(gpaSettings.target_gp ?? 4);
   const unweightedScore = graded.length
-    ? graded.reduce((sum, item) => sum + Math.round((Number(item.unweightedGp) - targetGp) * 3) * Number(item.classCredit || 0), 0)
+    ? graded.reduce((sum, item) => sum + termScore(item.unweightedGp, Number(item.classCredit || 0), targetGp), 0)
     : null;
   const unitBreakdown = useMemo(() => {
     const counts = new Map();
@@ -1273,7 +1333,7 @@ function HighSchoolOverallView({ academicPeriodName, academicYearKey, terms, sem
         <tbody>{rollups.map((item) => <tr key={item.row.key}>
           <th>{item.row.label}<div className="overall-class-length">{displayRatio(item.classCredit)} Units</div></th>
           {terms.map((term, index) => { const entry = item.entries[index]; return <td key={term.id}>{entry ? <><div className={`overall-cell-grade ${entry.course.gp_override === -1 ? "letter-neutral" : courseGradeClass(entry.course)}`}>{displayPercent(coursePercent(entry.course))}</div><div className="overall-cell-weight">({displayPercent(entry.weight)})</div></> : null}</td>; })}
-          <td className="overall-class-summary">{item.representative ? <>{showScore ? <div className={`overall-cell-score ${item.overallScore == null ? "muted" : scoreClass(item.overallScore)}`}>Score: {fmtScore(item.overallScore)}</div> : null}<div className={`overall-class-grade ${gradeClass(item)} ${item.override != null ? "overall-overridden-value" : ""}`}><span>{item.grade.letter || "—"}</span> <span className="mono overall-class-unweighted-gp">{fmtGpa(item.unweightedGp)}</span></div>{weightedGpa ? <div className={`overall-weighted-gp ${isNeutralWeightedGp(item.representative, item.unweightedGp, item.weightedGp) ? "weighted-gp-neutral" : ""} ${item.override != null ? "overall-overridden-value" : ""}`}>WGP: <span className="mono">{fmtGpa(item.weightedGp)}</span></div> : null}</> : null}</td>
+          <td className="overall-class-summary">{item.representative ? <>{showScore ? <div className={`overall-cell-score ${item.overallScore == null ? "muted" : scoreClass(item.overallScore)}`}>Score: {fmtScore(item.overallScore)}{item.override != null ? <span className="grade-override-marker numeric-override-marker" aria-label="Grade overridden">*</span> : null}</div> : null}<div className={`overall-class-grade ${gradeClass(item)}`}><span>{item.grade.letter || "—"}</span> <span className="mono overall-class-unweighted-gp">{fmtGpa(item.unweightedGp)}{item.override != null ? <span className="grade-override-marker numeric-override-marker" aria-label="Grade overridden">*</span> : null}</span></div>{weightedGpa ? <div className={`overall-weighted-gp ${isNeutralWeightedGp(item.representative, item.unweightedGp, item.weightedGp) ? "weighted-gp-neutral" : ""}`}>WGP: <span className="mono">{fmtGpa(item.weightedGp)}{item.override != null ? <span className="grade-override-marker numeric-override-marker" aria-label="Grade overridden">*</span> : null}</span></div> : null}</> : null}</td>
           <td className="overall-class-override">{item.representative ? <select className={`select override-select ${item.override == null ? "is-none" : ""} ${overrideGradeClass(item.override == null ? "" : item.override === -1 ? "na" : String(item.override), gpOptions(item.representative))}`} value={item.override == null ? "" : item.override === -1 ? "na" : String(item.override)} style={overrideGradeClass(item.override == null ? "" : item.override === -1 ? "na" : String(item.override), gpOptions(item.representative)) ? { color: `var(--${overrideGradeClass(String(item.override), gpOptions(item.representative))}, var(--text))` } : undefined} aria-label={`${item.row.label} final override`} onChange={(event) => updateOverride(item, event.target.value)}><option value="">None</option><option value="na">N/A</option>{gpOptions(item.representative).map(([letter, gp]) => <option key={letter} value={gp} className={letterClass(letter)} style={{ color: `var(--${letterClass(letter)}, var(--text))` }}>{letter} ({fmtGpa(gp)})</option>)}</select> : null}</td>
          </tr>)}{!rollups.length ? <tr><td colSpan={terms.length + 3} className="muted">No classes in this academic period yet.</td></tr> : null}</tbody>
       </table>
@@ -2074,7 +2134,7 @@ function CourseMoveMenu({ course, semesters, isHighSchool = false, academicPerio
                 </label>
               ) : null}
               <button
-                className="kebab-item danger"
+                className="kebab-item danger kebab-remove-from-term"
                 type="button"
                 role="menuitem"
                 onClick={() => {

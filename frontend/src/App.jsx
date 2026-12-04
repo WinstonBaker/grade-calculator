@@ -1,11 +1,12 @@
 import { Link, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { api, courseGradeClass, fmtGpa, fmtPct, fmtScore, gradeFromPercent, roundPercentForCalculation, scoreClass, setGradePaletteMapping } from "./api";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { api, courseGradeClass, fmtGpa, fmtPct, gradeFromPercent, roundPercentForCalculation, scoreClass, setGradePaletteMapping, termScore } from "./api";
 import { CreditLabelProvider, Tooltip } from "./creditLabel.jsx";
 import FeedbackBubble from "./FeedbackBubble.jsx";
 import { useToasts } from "./notifications.jsx";
 import { SEASONS, TERM_SEQUENCE, semesterSortValue, sortSemesters } from "./seasons.js";
 import { buildCourseDisplayCodes } from "./courseNames.js";
+import { previewCourse } from "./speculation.js";
 
 import { applyThemeColors, loadAppearance, parseAppearance, resolveTermLabel, saveAppearance } from "./theme";
 import CrystalBall from "./CrystalBall.svg";
@@ -27,12 +28,17 @@ const GLOBAL_APPEARANCE_KEYS = new Set([
   "gradeColors",
   "tooltips",
   "expandSidebarClasses",
+  "sidebarWidth",
   "colorFlaggedAssignments",
   "readableTextBackground",
   "gradeScalePresets",
   "themePresets",
 ]);
 const GRADEBOOK_COLOR_KEYS = ["gradeScale", "customGradeColors", "customScoreColors", "primary", "secondary", "tertiary", "themeScale", "autoContrastText", "textColor"];
+function defaultGradebookColors() {
+  const defaults = loadAppearance();
+  return Object.fromEntries(GRADEBOOK_COLOR_KEYS.map((key) => [key, defaults[key]]));
+}
 const DEFAULT_HIGH_SCHOOL_TERMS = [
   { id: "fall", name: "Fall", season: "fall" },
   { id: "spring", name: "Spring", season: "spring" },
@@ -110,7 +116,7 @@ function fmtSidebarScore(value) {
   if (value === null || value === undefined) return "—";
   const numeric = Number(value);
   if (!Number.isFinite(numeric)) return "—";
-  const rounded = Number(numeric.toFixed(2));
+  const rounded = Number(numeric.toFixed(1));
   const formatted = rounded > 0 ? `+${rounded}` : String(rounded);
   return formatted.replace(/^([+-]?)0\./, "$1.");
 }
@@ -257,7 +263,7 @@ function highSchoolPeriodScore(group, targetGp = 4, highSchoolTerms = [], highSc
   }
   if (!rollups.length) return null;
   return rollups.reduce(
-    (sum, item) => sum + Math.round((Number(item.qualityPoints) - Number(targetGp)) * 3) * item.units,
+    (sum, item) => sum + termScore(item.qualityPoints, item.units, targetGp),
     0,
   );
 }
@@ -524,6 +530,30 @@ export default function App() {
   const gradebookMenuRef = useRef(null);
   const [speculationMode, setSpeculationMode] = useState(false);
   const [speculationSummary, setSpeculationSummary] = useState(null);
+  const [speculationContext, setSpeculationContext] = useState(null);
+  const [speculationData, setSpeculationData] = useState({});
+  const [speculationCourses, setSpeculationCourses] = useState({});
+  const updateSpeculationField = useCallback((id, field, update) => {
+    setSpeculationData((current) => {
+      const previous = current[id] || {};
+      const initial = field === "bulkIds" ? new Set() : {};
+      const value = typeof update === "function" ? update(previous[field] || initial) : update;
+      return { ...current, [id]: { ...previous, [field]: value } };
+    });
+  }, []);
+  const updateSpeculationProjection = useCallback((id, projection) => {
+    setSpeculationCourses((current) => {
+      const existing = current[id] || {};
+      if (JSON.stringify(existing.projection || null) === JSON.stringify(projection)) return current;
+      const next = { ...existing };
+      if (projection) next.projection = projection; else delete next.projection;
+      if (!Object.keys(next).length) { const result = { ...current }; delete result[id]; return result; }
+      return { ...current, [id]: next };
+    });
+  }, []);
+  const updateSpeculationOverride = useCallback((id, raw) => {
+    setSpeculationCourses((current) => ({ ...current, [id]: { ...(current[id] || {}), override: raw } }));
+  }, []);
   const appearanceSaveTimer = useRef(null);
   const appStateSaveTimer = useRef(null);
   const refreshSequence = useRef(0);
@@ -531,7 +561,23 @@ export default function App() {
   const gradePromptSemesterRef = useRef(null);
   const gradePromptViewRef = useRef({ gradebookId: "gradebook-1", semesterId: null });
   const [githubRepo, setGithubRepo] = useState("");
+  const [appVersion, setAppVersion] = useState("");
+  const [previewSidebarClasses, setPreviewSidebarClasses] = useState(false);
+  const sidebarRef = useRef(null);
+  const pendingSidebarSemester = useRef(null);
+  const [semesterAddOpen, setSemesterAddOpen] = useState(false);
+  const semesterAddRef = useRef(null);
   const navigate = useNavigate();
+  useEffect(() => {
+    if (!semesterAddOpen) return undefined;
+    function close(event) {
+      if (event.type === "keydown" && event.key === "Escape") setSemesterAddOpen(false);
+      if (event.type === "pointerdown" && !semesterAddRef.current?.contains(event.target)) setSemesterAddOpen(false);
+    }
+    document.addEventListener("keydown", close);
+    document.addEventListener("pointerdown", close);
+    return () => { document.removeEventListener("keydown", close); document.removeEventListener("pointerdown", close); };
+  }, [semesterAddOpen]);
   const location = useLocation();
   const query = new URLSearchParams(location.search);
   const requestedGradebookId = query.get("gradebook");
@@ -622,32 +668,96 @@ export default function App() {
       : orderedSemesters,
     [isHighSchool, namedAcademicPeriodKeys, orderedSemesters]
   );
+  const emptyGradebook = dataLoaded && semesters.length === 0;
+  const showSemesterAdd = emptyGradebook || semesterAddOpen;
+  useEffect(() => {
+    if (!appStateLoaded || !emptyGradebook || selectedGradebookId === "gradebook-1") return;
+    setGradebookAppearance((current) => {
+      const saved = current[selectedGradebookId];
+      if (!saved || Object.keys(saved).some((key) => key !== "creditLabelId" && key !== "creditLabelCustom")) return current;
+      return { ...current, [selectedGradebookId]: { ...saved, ...defaultGradebookColors() } };
+    });
+  }, [appStateLoaded, emptyGradebook, selectedGradebookId]);
   const semesterSectionLabel = pluralizeTermLabel(termLabel);
   const currentClassId = isClassView ? location.pathname.split("/")[2] : null;
   const classSemester = currentClassId ? visibleSemesters.find((semester) => (semester.courses || []).some((course) => String(course.id) === currentClassId)) : null;
   const expandedSemester = isClassView ? classSemester : location.pathname === "/courses" ? visibleSemesters.find((semester) => String(semester.id) === String(selectedSemester)) : null;
+  function scrollExpandedSidebarClasses() {
+    const sidebar = sidebarRef.current;
+    const list = sidebar?.querySelector(".sidebar-class-list");
+    if (!list || !list.children.length || list.dataset.semesterId !== pendingSidebarSemester.current) return;
+    const scrollArea = list.closest(".nav-list") || sidebar;
+    const bounds = scrollArea.getBoundingClientRect();
+    const listBounds = list.getBoundingClientRect();
+    const heading = list.previousElementSibling;
+    const top = heading?.getBoundingClientRect().top ?? listBounds.top;
+    if (listBounds.bottom > bounds.bottom) {
+      const distance = listBounds.height > bounds.height || listBounds.bottom - top > bounds.height
+        ? top - bounds.top
+        : listBounds.bottom - bounds.bottom;
+      scrollArea.scrollBy({ top: distance, behavior: "smooth" });
+    } else if (top < bounds.top) {
+      scrollArea.scrollBy({ top: top - bounds.top, behavior: "smooth" });
+    }
+    pendingSidebarSemester.current = null;
+  }
+  function queueSidebarClassScroll(semesterId) {
+    pendingSidebarSemester.current = String(semesterId);
+    requestAnimationFrame(scrollExpandedSidebarClasses);
+  }
+  useEffect(() => {
+    if (pendingSidebarSemester.current == null) return undefined;
+    const frame = requestAnimationFrame(scrollExpandedSidebarClasses);
+    return () => cancelAnimationFrame(frame);
+  }, [selectedSemester, expandedSemester?.id, expandedSemester?.courses?.length, appearance.expandSidebarClasses]);
+  useEffect(() => {
+    if (!isClassView || !classSemester) return undefined;
+    function returnToSemester(event) {
+      if (event.key !== "Escape" || event.defaultPrevented || sidebarOverlayOpen || gradebookMenuOpen) return;
+      if (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable='true']")) return;
+      if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return;
+      const params = new URLSearchParams(location.search);
+      params.set("gradebook", selectedGradebookId);
+      params.set("term", String(classSemester.id));
+      params.delete("semester");
+      navigate(`/courses?${params.toString()}`);
+    }
+    document.addEventListener("keydown", returnToSemester, true);
+    return () => document.removeEventListener("keydown", returnToSemester, true);
+  }, [isClassView, classSemester, location.search, navigate, selectedGradebookId, sidebarOverlayOpen, gradebookMenuOpen]);
   const sidebarCourseCodes = buildCourseDisplayCodes(visibleSemesters, null, activeAppearance.semesterTitles);
   function sidebarClassLinks(semester, academicPeriod = null) {
-    if (appearance.expandSidebarClasses === false || !expandedSemester || String(semester.id) !== String(expandedSemester.id)) return null;
+    const preview = previewSidebarClasses && location.pathname === "/settings";
+    if (appearance.expandSidebarClasses === false || (!preview && (!expandedSemester || String(semester.id) !== String(expandedSemester.id)))) return null;
     const courses = [...(semester.courses || [])].sort((a, b) => String(sidebarCourseCodes.get(a.id) || a.code || "").localeCompare(String(sidebarCourseCodes.get(b.id) || b.code || ""), undefined, { numeric: true, sensitivity: "base" }));
-    return <div className="sidebar-class-list" aria-label={`Classes in ${semester.name}`}>
+    return <div key={semester.id} className="sidebar-class-list" data-semester-id={semester.id} aria-label={`Classes in ${semester.name}`}>
       {courses.map((course) => {
         const params = new URLSearchParams({ gradebook: selectedGradebookId, term: String(semester.id) });
         if (academicPeriod) params.set("academicPeriod", academicPeriod);
         const label = activeAppearance.classType === "named" ? course.code : sidebarCourseCodes.get(course.id) || course.display_code || course.code;
         const showScore = activeAppearance.showScore === true;
         const showWeighted = activeAppearance.weightedGpa === true && activeAppearance.wgpaInSidebar === true;
-        const points = course.gp_override === -1 ? null : showWeighted ? course.quality_points : course.base_quality_points ?? course.quality_points;
-        const hasPercent = course.percent != null && Number.isFinite(Number(course.percent));
-        const percentTone = activeAppearance.gradeColors === false ? "" : course.gp_override === -1 ? "letter-neutral" : hasPercent ? courseGradeClass(course) : "";
-        const metric = showScore ? fmtScore(course.score) : fmtGpa(points);
+        const shownCourse = speculationMode ? previewCourse(course, speculationCourses[course.id], targetGp) : course;
+        const points = shownCourse.gp_override === -1 ? null : showWeighted ? shownCourse.quality_points : shownCourse.base_quality_points ?? shownCourse.quality_points;
+        const hasPercent = shownCourse.percent != null && Number.isFinite(Number(shownCourse.percent));
+        const percentTone = activeAppearance.gradeColors === false ? "" : shownCourse.gp_override === -1 ? "letter-neutral" : hasPercent ? courseGradeClass(shownCourse) : "";
+        const metric = showScore ? fmtSidebarScore(shownCourse.score) : points == null || !Number.isFinite(Number(points)) ? "—" : Number(points).toFixed(2);
         return <Link key={course.id} to={`/courses/${course.id}?${params.toString()}`} className={`sidebar-class-link${String(course.id) === currentClassId ? " active" : ""}`} aria-current={String(course.id) === currentClassId ? "page" : undefined}>
           <span className="sidebar-class-name" title={label}>{label}</span>
-          <span className={`sidebar-class-percent mono ${percentTone}`}>{hasPercent ? `${fmtPct(course.percent)}%` : ""}</span>
-          <span className={`sidebar-class-metric mono ${showScore && course.score != null ? scoreClass(course.score) : ""}`} aria-label={metric === "—" ? undefined : `${showScore ? "Score" : showWeighted ? "Weighted grade point" : "Grade point"}: ${metric}`}>{metric === "—" ? "" : metric}</span>
+          <span className={`sidebar-class-percent mono ${percentTone} ${shownCourse.scenarioEdited ? "speculative-grade" : ""}`}>{hasPercent ? `${fmtPct(shownCourse.percent)}%` : ""}</span>
+          <span className={`sidebar-class-metric mono ${showScore && shownCourse.score != null ? scoreClass(shownCourse.score) : ""} ${shownCourse.scenarioEdited ? "speculative-grade" : ""}`} aria-label={metric === "—" ? undefined : `${showScore ? "Score" : showWeighted ? "Weighted grade point" : "Grade point"}: ${metric}`}>{metric === "—" ? "" : metric}</span>
         </Link>;
       })}
     </div>;
+  }
+  function sidebarSemesterPreview(sem) {
+    if (!speculationMode || !(sem.courses || []).some((course) => speculationCourses[course.id])) return sem;
+    const courses = (sem.courses || []).map((course) => previewCourse(course, speculationCourses[course.id], targetGp));
+    const graded = courses.filter((course) => course.quality_points != null && course.gp_override !== -1);
+    const units = (course) => gpaBasis === "classes" ? 1 : Number(course.credits) || 0;
+    const total = graded.reduce((sum, course) => sum + units(course), 0);
+    const average = (weighted) => total ? graded.reduce((sum, course) => sum + (Number(course.base_quality_points ?? course.quality_points) + (weighted ? Number(course.gpa_weight_boost) || 0 : 0)) * units(course), 0) / total : null;
+    return { ...sem, term_gpa: average(false), term_wgpa: average(true), term_score: courses.reduce((sum, course) => sum + (Number(course.score) || 0), 0), scenarioEdited: true };
   }
   const selectedSemesterRecord = visibleSemesters.find((semester) => String(semester.id) === String(selectedSemester));
   const backendAcademicPeriodNames = useMemo(() => Object.fromEntries(
@@ -718,8 +828,12 @@ export default function App() {
     function closeMenu(event) {
       if (!gradebookMenuRef.current?.contains(event.target)) setGradebookMenuOpen(false);
     }
+    function closeOnEscape(event) {
+      if (event.key === "Escape") setGradebookMenuOpen(false);
+    }
     document.addEventListener("pointerdown", closeMenu);
-    return () => document.removeEventListener("pointerdown", closeMenu);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => { document.removeEventListener("pointerdown", closeMenu); document.removeEventListener("keydown", closeOnEscape); };
   }, [gradebookMenuOpen]);
 
   function toggleGradebookMenu() {
@@ -890,10 +1004,21 @@ export default function App() {
 
   useEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "auto" });
-    setSpeculationMode(false);
     setSpeculationSummary(null);
-    dismiss(SPECULATION_MODE_TOAST_ID);
   }, [location.pathname, location.search, location.hash, dismiss]);
+
+  useEffect(() => {
+    if (!speculationMode || !speculationContext) return;
+    const semester = isClassView ? classSemester?.id : location.pathname === "/courses" ? selectedSemester : null;
+    if (isClassView && !classSemester && !dataLoaded) return;
+    if (selectedGradebookId !== speculationContext.gradebook || String(semester || "") !== speculationContext.semester) {
+      setSpeculationMode(false);
+      setSpeculationContext(null);
+      setSpeculationData({});
+      setSpeculationCourses({});
+      dismiss(SPECULATION_MODE_TOAST_ID);
+    }
+  }, [speculationMode, speculationContext, selectedGradebookId, selectedSemester, isClassView, classSemester, dataLoaded, location.pathname, dismiss]);
 
   useEffect(() => {
     if (activeAppearance.tooltips === false) dismiss(SPECULATION_MODE_TOAST_ID);
@@ -986,7 +1111,10 @@ export default function App() {
         }
         return changed ? next : current;
       });
-      if (meta) setGithubRepo(meta.github_repo || "");
+      if (meta) {
+        setGithubRepo(meta.github_repo || "");
+        setAppVersion(meta.version || "");
+      }
     } catch (err) {
       if (sequence === refreshSequence.current) warning(err.message);
     } finally {
@@ -996,6 +1124,16 @@ export default function App() {
 
   function toggleSpeculationMode() {
     const nextEnabled = !speculationMode;
+    if (nextEnabled) {
+      const semester = isClassView ? classSemester?.id : selectedSemester;
+      if (!semester || semester === "overall") return;
+      setSpeculationContext({ gradebook: selectedGradebookId, semester: String(semester) });
+    } else {
+      setSpeculationContext(null);
+      setSpeculationData({});
+      setSpeculationCourses({});
+      setSpeculationSummary(null);
+    }
     dismiss(SPECULATION_MODE_TOAST_ID);
     if (activeAppearance.tooltips !== false) {
       push({
@@ -1031,7 +1169,7 @@ export default function App() {
     setGradebookMembers((current) => ({ ...current, [id]: [] }));
     setGradebookAppearance((current) => ({
       ...current,
-      [id]: { creditLabelId: "credits", creditLabelCustom: "" },
+      [id]: { creditLabelId: "credits", creditLabelCustom: "", ...defaultGradebookColors() },
     }));
     setGradebookMenuOpen(false);
     setGradebookCreateOpen(false);
@@ -1415,6 +1553,7 @@ export default function App() {
           });
         }
         const createdPeriodName = isHighSchool ? academicPeriodDraft.trim() : "";
+        setSemesterAddOpen(false);
         setAcademicPeriodDraft("");
         setYear("");
         setGradebookMembers((current) => {
@@ -1510,9 +1649,13 @@ export default function App() {
     await refresh();
   }
 
+  const canAddSidebarSemester = isHighSchool
+    ? !isPlaceholderAcademicPeriodLabel(academicPeriodDraft) && !highSchoolYearGroups(semesters, resolvedAcademicPeriodNames, academicPeriodOrder).some((group) => normalizedName(group.label) === normalizedName(academicPeriodDraft))
+    : Number.isInteger(Number(year)) && Number(year) > 0 && Boolean(season);
+
   return (
     <CreditLabelProvider appearance={activeAppearance} gpaBasis={gpaBasis}>
-      <div className="app">
+      <div className="app" style={{ "--sidebar": `${appearance.sidebarWidth ?? 240}px` }}>
         <button
           className={`sidebar-overlay-toggle ${sidebarOverlayOpen ? "active" : ""}`}
           type="button"
@@ -1529,19 +1672,19 @@ export default function App() {
         {sidebarOverlayOpen ? (
           <button className="sidebar-overlay-scrim" type="button" aria-label="Close navigation" onClick={() => setSidebarOverlayOpen(false)} />
         ) : null}
-        {isClassView && speculationMode && !sidebarOverlayOpen ? (
+        {(isClassView || location.pathname === "/courses") && speculationMode && !sidebarOverlayOpen ? (
           <div className="mobile-speculation-toggle">
             <SpeculationToggle enabled={speculationMode} onToggle={toggleSpeculationMode} />
           </div>
         ) : null}
-        <aside className={`sidebar ${sidebarOverlayOpen ? "is-overlay-open" : ""}`}>
+        <aside ref={sidebarRef} className={`sidebar ${sidebarOverlayOpen ? "is-overlay-open" : ""} ${activeAppearance.showScore === true ? "sidebar-show-score" : ""}`}>
           <div className="brand">
-            <h1>Grade Calculator</h1>
+            <h1>Grade Calculator{appVersion ? ` v${appVersion}` : ""}</h1>
           </div>
           <nav className="nav-block">
           <div className="gradebook-switcher" ref={gradebookMenuRef}>
               <div className="gradebook-switcher-row">
-                <button
+                {!gradebookMenuOpen ? <button
                   className="gradebook-switcher-trigger"
                   type="button"
                   aria-haspopup="listbox"
@@ -1552,23 +1695,26 @@ export default function App() {
                 >
                   <span>{selectedGradebook?.name || "Gradebook"}</span>
                   <span className="gradebook-switcher-arrow" aria-hidden="true" />
-                </button>
+                </button> : null}
                 {gradebookMenuOpen ? (
                   <div className="gradebook-dropdown" id="gradebook-menu" role="listbox" aria-label="Gradebooks">
-                    {gradebooks.map((item) => (
+                    {[...gradebooks].sort((a, b) => Number(b.id === selectedGradebookId) - Number(a.id === selectedGradebookId)).map((item) => (
+                      <div key={item.id} className="gradebook-dropdown-row" role="presentation">
                       <button
-                        key={item.id}
                         className={`gradebook-dropdown-option ${item.id === selectedGradebookId ? "active" : ""}`}
                         type="button"
                         role="option"
                         aria-selected={item.id === selectedGradebookId}
+                        autoFocus={item.id === selectedGradebookId}
                         onClick={() => {
                           setGradebookMenuOpen(false);
-                          navigate(`/gpa?gradebook=${encodeURIComponent(item.id)}`);
+                          if (item.id !== selectedGradebookId) navigate(`/gpa?gradebook=${encodeURIComponent(item.id)}`);
                         }}
                       >
-                        {item.name}
+                        <span>{item.name}</span>
                       </button>
+                      {item.id === selectedGradebookId ? <button type="button" className="gradebook-dropdown-close" aria-label="Close gradebook list" onClick={() => setGradebookMenuOpen(false)}><span className="gradebook-switcher-arrow gradebook-switcher-arrow-open" aria-hidden="true" /></button> : null}
+                      </div>
                     ))}
                     <div className="gradebook-dropdown-footer">
                       <button className="btn small" type="button" onClick={() => {
@@ -1588,16 +1734,36 @@ export default function App() {
                 <NavLink
                   to={`/gradebook-settings?gradebook=${selectedGradebookId}`}
                   className={({ isActive }) => `nav-link nav-gradebook-settings-link ${isActive ? "active" : ""}`}
-                  aria-label="Gradebook Settings"
-                  title="Gradebook Settings"
+                  aria-label="Gradebook Options"
+                  title="Gradebook Options"
                 >
-                  <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
-                    <path fill="currentColor" d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.49.49 0 0 0-.48-.41h-3.84a.49.49 0 0 0-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22l-1.92 3.32a.49.49 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.48-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.03-1.58zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z" />
+                  <svg viewBox="0 0 446 446" width="24" height="24" fill="currentColor" fillRule="evenodd" aria-hidden="true">
+                    <path d="M225.54,383.04c-13.98,9.1-30.38,11.06-46.28,4.86-12.85-5.01-24.25-16.04-29.37-30.95-.92-2.68-2.66-4.16-5.94-4.19l-119.84-.81c-6.17-.05-9.36-7.71-8.65-11.86,1.14-6.69,5.85-9.95,12.65-9.97l115.78-.24c2.51,0,5.3-1.73,6.02-3.9,5.89-17.83,20.9-30.05,37.93-33.24,19.48-3.65,38.69,3.49,49.99,19.23,3.7,5.15,5.93,10.78,8.84,16.56,2.36.61,5.56,1.19,8.5,1.2l166.86.68c5.88.02,8.55,6.61,8.59,11.04.03,4.16-2.94,10.52-8.75,10.54l-170.77.76c-2.77.01-4.8,1.41-5.68,3.67C241.32,367,235.57,376.51,225.54,383.04ZM187.43,367.18c13.1,5.44,27.54-.67,33.99-12.16,6.69-11.92,3.78-26.52-7.22-35.29-13.4-10.67-32.65-6.29-40.73,8.25C165.54,342.26,171.2,360.44,187.43,367.18Z" />
+                    <path d="M198.29,128.99c-9.95,17.76-29.29,26.68-48.98,24.52-18.9-2.07-35.46-14.99-41.95-33.93-.88-2.55-3.45-3.79-6.35-3.8l-72.96-.23c-6.46-.02-11.42-3.19-12.49-9.68-.71-4.31,3.15-11.86,9.56-11.91l80.54-.63c3.3-8.78,6.37-15.34,11.55-22.2,10.25-9.9,23.68-16.8,38.05-16.49,23.53.5,42.72,15.77,48.32,38.49l119.39.6,96.98.27c6.88.01,10.89,5.75,10.48,11.48-.5,6.89-5.46,9.81-12.59,9.83l-213.24.7L198.29,128.99ZM177.48,88.89c-7.13-11.31-21.49-15.23-33.25-10.32s-18.12,16.83-16.48,29.4c1.55,11.92,10.05,20.4,20.22,23.11,11.49,3.05,22.64-1.78,28.89-10.18C183.91,111.42,183.94,99.14,177.48,88.89Z" />
+                    <path d="M350.26,265.66c-28.19,15.97-62.92,2.28-73-27.89-.76-2.27-2.61-3.82-5.44-3.83l-246.68-.72c-5.9-.01-9.22-5.22-9.52-9.75s2.5-11.38,8.49-11.4l169.81-.4,81.89-.72c5.92-17.49,18.15-31.3,35.85-36.2,27.36-7.59,54.5,9,62.09,36.51l47.3.67c5.55.07,9.16,5.07,9.62,9.79s-2.87,11.41-8.54,11.51l-44.23.79c-2.25.04-4.6,1.39-5.37,3.53C368.36,249.21,361.53,259.28,350.26,265.66ZM346.62,205.82c-7.67-10.75-21.59-13.45-32.95-8.33s-16.7,15.34-15.98,27.67c.69,11.77,9.39,21.15,19.8,24.27,11.62,3.47,23.32-1.69,29.64-10.31C354.6,228.91,353.96,216.12,346.62,205.82Z" />
                   </svg>
                 </NavLink>
               </div>
             </div>
-            <h2>{isHighSchool ? termLabel : semesterSectionLabel}</h2>
+            <div className="semester-nav-heading" ref={semesterAddRef}>
+              <h2>{isHighSchool ? termLabel : semesterSectionLabel}</h2>
+              <button type="button" className="clear-semester-overrides semester-add-trigger" aria-label={showSemesterAdd ? "Close add form" : isHighSchool ? "Add academic period" : "Add semester"} aria-expanded={showSemesterAdd} disabled={emptyGradebook} onClick={() => setSemesterAddOpen((open) => !open)}>{showSemesterAdd ? "" : "+"}</button>
+              {showSemesterAdd ? <form className="semester-add semester-add-inline" role="dialog" aria-label={isHighSchool ? "Add academic period" : "Add semester"} onSubmit={addSemester} noValidate>
+                {isHighSchool ? <label className="semester-add-field muted">
+                  <input className="semester-add-name" type="text" placeholder="Academic period" value={academicPeriodDraft} onChange={(e) => setAcademicPeriodDraft(e.target.value)} aria-label="Academic period name" autoFocus={!emptyGradebook} />
+                </label> : <>
+                  <label className="semester-add-field muted">
+                    <input className="semester-add-year" type="number" min="1" step="1" placeholder={String(new Date().getFullYear())} value={year} onChange={(e) => setYear(e.target.value)} aria-label="Year" autoFocus={!emptyGradebook} />
+                  </label>
+                  <label className="semester-add-field muted">
+                    <select className="semester-add-term" value={season} onChange={(e) => setSeason(e.target.value)} aria-label="Term">
+                      {(activeAppearance.semesterTitles || SEASONS.map(([value, label]) => ({ id: value, name: label }))).map((term) => <option key={term.id} value={term.id}>{term.name}</option>)}
+                    </select>
+                  </label>
+                </>}
+                <button className={`btn small${canAddSidebarSemester ? " primary" : ""}`} type="submit">Add</button>
+              </form> : null}
+            </div>
             <div className="semester-nav-section">
               <div className="nav-list">
                 {isHighSchool ? (dataLoaded ? sidebarAcademicYears.map((group) => {
@@ -1621,6 +1787,7 @@ export default function App() {
                     <div key={group.key}>
                     <Link
                       to={`/courses?gradebook=${selectedGradebookId}&academicPeriod=${encodeURIComponent(group.label)}&term=${first?.id || ""}`}
+                      onClick={() => { if (first && appearance.expandSidebarClasses !== false) queueSidebarClassScroll(first.id); }}
                       className={`nav-link semester-link ${active ? "active" : ""}`}
                     >
                       <span>{group.label}</span>
@@ -1628,54 +1795,38 @@ export default function App() {
                         <span className="meta">
                           <span className="meta-gpa">{fmtGpa(sidebarGpa)}</span>
                           {activeAppearance.showScore === true && groupScore != null ? (
-                            <span className={`meta-score ${scoreClass(groupScore)}`}>{fmtSidebarScore(groupScore)}</span>
+                            <span className={`meta-score ${scoreClass(groupScore)}`} data-fractional={!Number.isInteger(Number(groupScore))}>{fmtSidebarScore(groupScore)}</span>
                           ) : null}
                         </span>
                       ) : null}
                     </Link>
-                    {expandedSemester && group.semesters.some((semester) => String(semester.id) === String(expandedSemester.id)) ? sidebarClassLinks(expandedSemester, group.label) : null}
+                    {previewSidebarClasses && location.pathname === "/settings" ? group.semesters.map((semester) => sidebarClassLinks(semester, group.label)) : expandedSemester && group.semesters.some((semester) => String(semester.id) === String(expandedSemester.id)) ? sidebarClassLinks(expandedSemester, group.label) : null}
                     </div>
                   );
-                }) : null) : (dataLoaded ? visibleSemesters.map((sem) => (
+                }) : null) : (dataLoaded ? visibleSemesters.map((originalSem) => { const sem = sidebarSemesterPreview(originalSem); return (
                   <div key={sem.id}>
                   <NavLink
                     to={`/courses?gradebook=${selectedGradebookId}&term=${sem.id}`}
+                    onClick={() => { if (appearance.expandSidebarClasses !== false) queueSidebarClassScroll(sem.id); }}
                     className={() => `nav-link semester-link ${!isClassView && selectedSemester === String(sem.id) ? "active" : ""}`}
                   >
                     <span>{configuredTermNames[String(sem.id)] ? `${sem.year} ${configuredTermNames[String(sem.id)]}` : sem.name}</span>
                     {(activeAppearance.weightedGpa === true && activeAppearance.wgpaInSidebar === true ? sem.term_wgpa : sem.term_gpa) != null ? (
                       <span className={`meta ${sem.included ? "" : "meta-excluded"}`}>
-                        <span className="meta-gpa">{fmtGpa(activeAppearance.weightedGpa === true && activeAppearance.wgpaInSidebar === true ? sem.term_wgpa : sem.term_gpa)}</span>
+                        <span className={`meta-gpa ${sem.scenarioEdited ? "speculative-grade" : ""}`}>{fmtGpa(activeAppearance.weightedGpa === true && activeAppearance.wgpaInSidebar === true ? sem.term_wgpa : sem.term_gpa)}</span>
                         {activeAppearance.showScore === true && sem.term_score != null ? (
-                          <span className={`meta-score ${sem.included ? scoreClass(sem.term_score) : ""}`}>{fmtSidebarScore(sem.term_score)}</span>
+                          <span className={`meta-score ${sem.scenarioEdited ? "speculative-grade" : ""} ${sem.included ? scoreClass(sem.term_score) : ""}`} data-fractional={!Number.isInteger(Number(sem.term_score))}>{fmtSidebarScore(sem.term_score)}</span>
                         ) : null}
                       </span>
                     ) : null}
                   </NavLink>
                   {sidebarClassLinks(sem)}
                   </div>
-                )) : null)}
+                ); }) : null)}
               </div>
-              <form className="semester-add" onSubmit={addSemester}>
-                {isHighSchool ? <label className="semester-add-field muted">
-                  <input className="semester-add-name" type="text" placeholder="Academic period" value={academicPeriodDraft} onChange={(e) => setAcademicPeriodDraft(e.target.value)} aria-label="Academic period name" />
-                </label> : <>
-                  <label className="semester-add-field muted">
-                    <input className="semester-add-year" type="number" min="1" step="1" placeholder={String(new Date().getFullYear())} value={year} onChange={(e) => setYear(e.target.value)} aria-label="Year" />
-                  </label>
-                  <label className="semester-add-field muted">
-                    <select className="semester-add-term" value={season} onChange={(e) => setSeason(e.target.value)} aria-label="Term">
-                      {(activeAppearance.semesterTitles || SEASONS.map(([value, label]) => ({ id: value, name: label }))).map((term) => <option key={term.id} value={term.id}>{term.name}</option>)}
-                    </select>
-                  </label>
-                </>}
-                <button className="btn small" type="submit">
-                  Add
-                </button>
-              </form>
             </div>
           </nav>
-          <div className={`sidebar-bottom-tools${isClassView ? " is-class-view" : ""}`}>
+          <div className={`sidebar-bottom-tools${isClassView || location.pathname === "/courses" ? " is-class-view" : ""}`}>
             {isClassView && speculationMode && speculationSummary ? (
               <div className="speculation-summary-center">
                 <SpeculationSummary summary={speculationSummary} />
@@ -1688,7 +1839,7 @@ export default function App() {
                 <path fill="currentColor" d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.49.49 0 0 0-.48-.41h-3.84a.49.49 0 0 0-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22l-1.92 3.32a.49.49 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.48-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.03-1.58zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z" />
               </svg>
             </NavLink>
-            {isClassView ? <SpeculationToggle enabled={speculationMode} onToggle={toggleSpeculationMode} /> : null}
+            {isClassView || (location.pathname === "/courses" && selectedSemester && selectedSemester !== "overall") ? <SpeculationToggle enabled={speculationMode} onToggle={toggleSpeculationMode} /> : null}
           </div>
         </aside>
         <main className="main" key={location.pathname}>
@@ -1726,6 +1877,10 @@ export default function App() {
                   readableTextBackground={activeAppearance.readableTextBackground}
                   gradebookId={selectedGradebookId}
                   primaryColor={activeAppearance.primary}
+                  speculationMode={speculationMode}
+                  speculationCourses={speculationCourses}
+                  onSpeculationOverride={updateSpeculationOverride}
+                  targetGp={targetGp}
                 />
               }
             />
@@ -1752,6 +1907,11 @@ export default function App() {
                   onAcademicPeriodDelete={deleteAcademicPeriod}
                   weightedGpa={activeAppearance.weightedGpa === true}
                   speculationMode={speculationMode}
+                  speculationData={speculationData[currentClassId]}
+                  speculationOverride={speculationCourses[currentClassId]?.override}
+                  onSpeculationFieldChange={updateSpeculationField}
+                  onSpeculationProjectionChange={updateSpeculationProjection}
+                  targetGp={targetGp}
                   onSpeculationSummaryChange={setSpeculationSummary}
                 />
               }
@@ -1760,7 +1920,7 @@ export default function App() {
             <Route
               path="/settings"
               element={
-                <Settings mode="global" gradebookId={selectedGradebookId} gradebooks={gradebooks} gradebookAppearances={gradebookAppearance} appearance={appearance} onAppearanceChange={setAppearance} onGradebookColorsChange={updateGradebookColors} onGradebookOrderChange={reorderGradebooks} onAddGradebook={openGradebookCreate} onDeleteGradebook={requestDeleteGradebook} onChange={refresh} onImportedGradebookSetups={registerImportedGradebookSetups} />
+                <Settings mode="global" gradebookId={selectedGradebookId} gradebooks={gradebooks} gradebookAppearances={gradebookAppearance} appearance={appearance} onAppearanceChange={setAppearance} onSidebarWidthFocusChange={setPreviewSidebarClasses} onGradebookColorsChange={updateGradebookColors} onGradebookOrderChange={reorderGradebooks} onAddGradebook={openGradebookCreate} onDeleteGradebook={requestDeleteGradebook} onChange={refresh} onImportedGradebookSetups={registerImportedGradebookSetups} />
               }
             />
             <Route
