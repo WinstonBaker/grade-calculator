@@ -152,6 +152,8 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
   const [year, setYear] = useState("");
   const [season, setSeason] = useState("fall");
   const [saveError, setSaveError] = useState("");
+  const [overrideDrafts, setOverrideDrafts] = useState({});
+  const [clearingOverrides, setClearingOverrides] = useState(false);
   const [semesterSettingsOpen, setSemesterSettingsOpen] = useState(false);
   const [termSettingsOpen, setTermSettingsOpen] = useState(false);
   const [highSchoolEditMode, setHighSchoolEditMode] = useState("classes");
@@ -426,19 +428,37 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
   }
 
   async function setOverride(courseId, raw) {
+    const course = courses.find((item) => item.id === courseId);
+    if (!course) return;
+    setOverrideDrafts((current) => ({ ...current, [courseId]: raw }));
     try {
-      const course = courses.find((item) => item.id === courseId);
-      if (course?.credit_mode === "pass_fail") {
-        await api.patchCourse(courseId, { pass_fail_override: raw || null });
-      } else {
-        await api.patchCourse(courseId, {
+      const updated = course.credit_mode === "pass_fail"
+        ? await api.patchCourse(courseId, { pass_fail_override: raw || null })
+        : await api.patchCourse(courseId, {
           gp_override: raw === "na" ? -1 : raw === "" ? null : Number(raw),
         });
-      }
-      await load();
-      onChange?.();
+      const mergeCourse = (item) => item.id === courseId ? { ...item, ...updated, display_code: item.display_code } : item;
+      setCourses((current) => current.map(mergeCourse));
+      setAllCourses((current) => current.map(mergeCourse));
+      setOverrideDrafts((current) => { const next = { ...current }; delete next[courseId]; return next; });
+      await Promise.all([load(), onChange?.()]);
     } catch (err) {
+      setOverrideDrafts((current) => { const next = { ...current }; delete next[courseId]; return next; });
       warning(err.message);
+    }
+  }
+
+  async function clearSemesterOverrides() {
+    if (!current || clearingOverrides) return;
+    setClearingOverrides(true);
+    try {
+      await api.clearSemesterOverrides(current.id);
+      await load();
+      await onChange?.();
+    } catch (err) {
+      warning(`Could not clear overrides: ${err.message}`);
+    } finally {
+      setClearingOverrides(false);
     }
   }
 
@@ -886,7 +906,7 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
                     </button>
                   </th>
                 ))}
-                {!isHighSchool ? <th>Override</th> : null}
+                {!isHighSchool ? <th>Override {courses.some((course) => course.gp_override != null || course.pass_fail_override != null) && <button type="button" className="clear-semester-overrides" aria-label="Clear all overrides in this semester" title="Clear all overrides in this semester" disabled={clearingOverrides} onClick={clearSemesterOverrides}>×</button>}</th> : null}
                 <th />
               </tr>
             </thead>
@@ -916,12 +936,13 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
                   ) : null}
                   {!isHighSchool ? <td>
                     {(() => {
-                      const overrideValue = c.credit_mode === "pass_fail"
+                      const overrideValue = Object.prototype.hasOwnProperty.call(overrideDrafts, c.id) ? overrideDrafts[c.id] : c.credit_mode === "pass_fail"
                         ? (c.pass_fail_override || "")
                         : gpSelectValue(c.gp_override, gpOptions(c));
                       return <select
                       className={`select override-select ${overrideValue === "" ? "is-none" : ""} ${overrideGradeClass(overrideValue, gpOptions(c))}`}
-                      style={{ width: 118 }}
+                      style={{ width: 118, ...(overrideGradeClass(overrideValue, gpOptions(c)) ? { color: `var(--${overrideGradeClass(overrideValue, gpOptions(c))}, var(--text))` } : {}) }}
+                      disabled={Object.prototype.hasOwnProperty.call(overrideDrafts, c.id)}
                       value={overrideValue}
                       onChange={(e) => setOverride(c.id, e.target.value)}
                       title={c.credit_mode === "pass_fail" ? "Pass/fail override — None uses the configured minimum percentages" : "GPA override — None uses percent cutoffs; N/A excludes the course"}
@@ -933,7 +954,7 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
                         <>
                           <option value="na">N/A</option>
                           {gpOptions(c).map(([letter, gp]) => (
-                            <option key={letter} value={gp} className={letterClass(letter)}>
+                            <option key={letter} value={gp} className={letterClass(letter)} style={{ color: `var(--${letterClass(letter)}, var(--text))` }}>
                               {letter} ({fmtGpa(gp)})
                             </option>
                           ))}
@@ -1253,7 +1274,7 @@ function HighSchoolOverallView({ academicPeriodName, academicYearKey, terms, sem
           <th>{item.row.label}<div className="overall-class-length">{displayRatio(item.classCredit)} Units</div></th>
           {terms.map((term, index) => { const entry = item.entries[index]; return <td key={term.id}>{entry ? <><div className={`overall-cell-grade ${entry.course.gp_override === -1 ? "letter-neutral" : courseGradeClass(entry.course)}`}>{displayPercent(coursePercent(entry.course))}</div><div className="overall-cell-weight">({displayPercent(entry.weight)})</div></> : null}</td>; })}
           <td className="overall-class-summary">{item.representative ? <>{showScore ? <div className={`overall-cell-score ${item.overallScore == null ? "muted" : scoreClass(item.overallScore)}`}>Score: {fmtScore(item.overallScore)}</div> : null}<div className={`overall-class-grade ${gradeClass(item)} ${item.override != null ? "overall-overridden-value" : ""}`}><span>{item.grade.letter || "—"}</span> <span className="mono overall-class-unweighted-gp">{fmtGpa(item.unweightedGp)}</span></div>{weightedGpa ? <div className={`overall-weighted-gp ${isNeutralWeightedGp(item.representative, item.unweightedGp, item.weightedGp) ? "weighted-gp-neutral" : ""} ${item.override != null ? "overall-overridden-value" : ""}`}>WGP: <span className="mono">{fmtGpa(item.weightedGp)}</span></div> : null}</> : null}</td>
-          <td className="overall-class-override">{item.representative ? <select className={`select override-select ${item.override == null ? "is-none" : ""} ${overrideGradeClass(item.override == null ? "" : item.override === -1 ? "na" : String(item.override), gpOptions(item.representative))}`} value={item.override == null ? "" : item.override === -1 ? "na" : String(item.override)} aria-label={`${item.row.label} final override`} onChange={(event) => updateOverride(item, event.target.value)}><option value="">None</option><option value="na">N/A</option>{gpOptions(item.representative).map(([letter, gp]) => <option key={letter} value={gp} className={letterClass(letter)}>{letter} ({fmtGpa(gp)})</option>)}</select> : null}</td>
+          <td className="overall-class-override">{item.representative ? <select className={`select override-select ${item.override == null ? "is-none" : ""} ${overrideGradeClass(item.override == null ? "" : item.override === -1 ? "na" : String(item.override), gpOptions(item.representative))}`} value={item.override == null ? "" : item.override === -1 ? "na" : String(item.override)} style={overrideGradeClass(item.override == null ? "" : item.override === -1 ? "na" : String(item.override), gpOptions(item.representative)) ? { color: `var(--${overrideGradeClass(String(item.override), gpOptions(item.representative))}, var(--text))` } : undefined} aria-label={`${item.row.label} final override`} onChange={(event) => updateOverride(item, event.target.value)}><option value="">None</option><option value="na">N/A</option>{gpOptions(item.representative).map(([letter, gp]) => <option key={letter} value={gp} className={letterClass(letter)} style={{ color: `var(--${letterClass(letter)}, var(--text))` }}>{letter} ({fmtGpa(gp)})</option>)}</select> : null}</td>
          </tr>)}{!rollups.length ? <tr><td colSpan={terms.length + 3} className="muted">No classes in this academic period yet.</td></tr> : null}</tbody>
       </table>
     </section>

@@ -2183,6 +2183,14 @@ export default function Gradebook({ onChange, colorAssignmentGrades = true, flag
               speculationMode={speculationMode}
               speculativeClearVersion={speculativeClearVersion}
               speculativeScores={speculativeScores}
+              onClearSpeculativeScore={(assignmentId) => {
+                setSpeculativeScores((current) => {
+                  if (!Object.prototype.hasOwnProperty.call(current, assignmentId)) return current;
+                  const next = { ...current };
+                  delete next[assignmentId];
+                  return next;
+                });
+              }}
               onSpeculativeScoreChange={(assignmentId, raw) => {
                 setSpeculativeScores((current) => ({ ...current, [assignmentId]: raw }));
                 setSpeculativeBulkBaseScores((current) => {
@@ -3366,6 +3374,23 @@ function compositeScoreDisplay(score, mode, editing) {
   return percent == null ? raw : formatGradeNumber(percent);
 }
 
+function advanceToNextGradeRow(event, column) {
+  if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+  event.preventDefault();
+  let row = event.currentTarget.closest("tr")?.nextElementSibling;
+  while (row) {
+    if (!row.classList.contains("composite-detail-row")) {
+      const next = row.querySelector(`:scope > td.${column} input:not([readonly]):not([disabled])`);
+      if (next) {
+        next.focus();
+        next.select();
+        return;
+      }
+    }
+    row = row.nextElementSibling;
+  }
+}
+
 function convertCompositeItemsForMode(items, fromMode, toMode) {
   if (fromMode === toMode || !items?.length) return items;
   const toPoints = toMode === "points";
@@ -3555,7 +3580,7 @@ function AssignmentFlag({ flag, onDelete, activeAnnotationKey, activeKey, onActi
   );
 }
 
-function AssignmentActionMenu({ composite, bonusEligible, isBonus, bonusType, hasComment, flags = [], assignedFlagIds = [], onToggleFlag, onToggleBonus, onConvert, onNormal, onAddComment, onDeleteComment }) {
+function AssignmentActionMenu({ composite, disabled = false, bonusEligible, isBonus, bonusType, hasComment, flags = [], assignedFlagIds = [], onToggleFlag, onToggleBonus, onConvert, onNormal, onAddComment, onDeleteComment }) {
   const [open, setOpen] = useState(false);
   const [selectedBonusType, setSelectedBonusType] = useState(bonusType || "assignment");
   const wrapRef = useRef(null);
@@ -3584,6 +3609,7 @@ function AssignmentActionMenu({ composite, bonusEligible, isBonus, bonusType, ha
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label="Assignment actions"
+        disabled={disabled}
         onClick={(event) => {
           event.stopPropagation();
           setOpen((value) => !value);
@@ -3722,6 +3748,7 @@ function CompositeEditor({ assignment, categoryAggregation, colorAssignmentGrade
       : defaultComposite().items
   );
   const draftRef = useRef({ mode, dropCount, totalPoints, items });
+  const editingItemRef = useRef(false);
   const saveTimer = useRef(null);
   const compositeModeRef = useRef(null);
   const compositeTotalRef = useRef(null);
@@ -3777,6 +3804,7 @@ function CompositeEditor({ assignment, categoryAggregation, colorAssignmentGrade
 
   useEffect(() => {
     if (speculationMode) return;
+    if (editingItemRef.current) return;
     const saved = assignment.composite || defaultComposite();
     const meaningfulSavedItems = (saved.items || []).filter((item) => (
       String(item?.name || "").trim() || String(item?.score || "").trim()
@@ -3820,7 +3848,7 @@ function CompositeEditor({ assignment, categoryAggregation, colorAssignmentGrade
         : null,
       items: next.items,
     };
-    if (notify) onSpeculativeChange?.(composite);
+    if (notify && speculationMode) onSpeculativeChange?.(composite);
     if (speculationMode) return;
     if (!persist) return;
     saveTimer.current = setTimeout(() => {
@@ -3949,13 +3977,15 @@ function CompositeEditor({ assignment, categoryAggregation, colorAssignmentGrade
                 <input
                   className={`input ${editingNameIndex === index ? "is-editing" : ""}`.trim()}
                   placeholder="Name"
-                  onFocus={() => setEditingNameIndex(index)}
+                  onFocus={() => { editingItemRef.current = true; setEditingNameIndex(index); }}
                   value={item.name}
                   onChange={(event) => updateItem(index, "name", event.target.value, { persist: false })}
                   onBlur={() => {
+                    editingItemRef.current = false;
                     setEditingNameIndex(null);
                     commitDraft();
                   }}
+                  onKeyDown={(event) => advanceToNextGradeRow(event, "col-name")}
                 />
               </td>
               {mode === "weighted_percent" ? (
@@ -3968,9 +3998,10 @@ function CompositeEditor({ assignment, categoryAggregation, colorAssignmentGrade
                     value={editingWeightIndex === index
                       ? String(item.weight ?? "")
                       : item.weight === "" ? "" : `${String(item.weight).replace(/%+$/, "")}%`}
-                    onFocus={() => setEditingWeightIndex(index)}
+                    onFocus={() => { editingItemRef.current = true; setEditingWeightIndex(index); }}
                     onChange={(event) => updateItem(index, "weight", event.target.value, { persist: false, notify: false })}
                     onBlur={() => {
+                      editingItemRef.current = false;
                       const nextItems = draftRef.current.items.map((current, itemIndex) => {
                         if (itemIndex !== index) return current;
                         const weight = normalizeCompositeWeight(current.weight);
@@ -3995,12 +4026,14 @@ function CompositeEditor({ assignment, categoryAggregation, colorAssignmentGrade
                   className={`input mono ${itemTone} ${denominatorOnly ? "is-denominator-only" : ""} ${speculationMode && speculativeEditedScoreIndexes.has(index) ? "speculative-grade" : ""} ${editingScoreIndex === index ? "is-editing" : ""}`.trim()}
                   placeholder={scorePlaceholder}
                   value={compositeScoreDisplay(item.score, mode, editingScoreIndex === index)}
-                  onFocus={() => setEditingScoreIndex(index)}
+                  onFocus={() => { editingItemRef.current = true; setEditingScoreIndex(index); }}
                   onChange={(event) => updateItem(index, "score", event.target.value, { persist: false })}
                   onBlur={() => {
+                    editingItemRef.current = false;
                     setEditingScoreIndex(null);
                     commitDraft();
                   }}
+                  onKeyDown={(event) => advanceToNextGradeRow(event, "col-score")}
                 />
               </td>
               <td className="col-actions">
@@ -4049,9 +4082,11 @@ function CategoryCard({
   speculationMode = false,
   speculativeClearVersion = 0,
   speculativeScores = {},
+  onClearSpeculativeScore,
   onSpeculativeScoreChange,
   onSpeculativeCompositeChange,
 }) {
+  const { warning } = useToasts();
   const [scoreDrafts, setScoreDrafts] = useState({});
   const [scoreErrors, setScoreErrors] = useState({});
   const [focusedScoreId, setFocusedScoreId] = useState(null);
@@ -4066,6 +4101,16 @@ function CategoryCard({
   const [openCompositeIds, setOpenCompositeIds] = useState(new Set());
   const creatingAssignment = useRef(false);
   const saveTimers = useRef({});
+  const mutationQueues = useRef(new Map());
+  const conversionIds = useRef(new Set());
+  const [conversions, setConversions] = useState({});
+  function queueAssignmentMutation(assignmentId, action) {
+    const previous = mutationQueues.current.get(assignmentId) || Promise.resolve();
+    const next = previous.catch(() => {}).then(action);
+    mutationQueues.current.set(assignmentId, next);
+    next.finally(() => { if (mutationQueues.current.get(assignmentId) === next) mutationQueues.current.delete(assignmentId); }).catch(() => {});
+    return next;
+  }
   const droppedIds = useMemo(
     () => droppedAssignmentIds(cat, course, pointsMode),
     [cat, course, pointsMode]
@@ -4217,10 +4262,10 @@ function CategoryCard({
       return;
     }
     const score = bonusPercentMode ? normalizePercentBonusScore(raw) : String(raw ?? "");
-    const next = await api.patchAssignment(assignmentId, {
+    const next = await queueAssignmentMutation(assignmentId, () => api.patchAssignment(assignmentId, {
       score,
       clear_score: score.trim() === "",
-    });
+    }));
     setScoreDrafts((d) => {
       const copy = { ...d };
       delete copy[assignmentId];
@@ -4262,28 +4307,39 @@ function CategoryCard({
 
   async function saveComposite(assignmentId, composite) {
     try {
-      const next = await api.patchAssignment(assignmentId, { composite });
-      setSpeculativeScores((current) => {
-        if (!Object.prototype.hasOwnProperty.call(current, assignmentId)) return current;
-        const copy = { ...current };
-        delete copy[assignmentId];
-        return copy;
-      });
+      const next = await queueAssignmentMutation(assignmentId, () => api.patchAssignment(assignmentId, { composite }));
+      onClearSpeculativeScore?.(assignmentId);
       setOpenCompositeIds((current) => new Set(current).add(assignmentId));
       onChange(next);
     } catch (err) {
       console.error(err);
+      warning(`Could not save composite grade: ${err.message}`);
+      throw err;
     }
   }
 
   async function convertToComposite(assignmentId) {
+    if (conversionIds.current.has(assignmentId)) return;
+    conversionIds.current.add(assignmentId);
+    setConversions((current) => ({ ...current, [assignmentId]: "composite" }));
     setOpenCompositeIds((current) => new Set(current).add(assignmentId));
-    await saveComposite(assignmentId, defaultComposite());
+    try {
+      await saveComposite(assignmentId, defaultComposite());
+    } catch {
+      setOpenCompositeIds((current) => { const next = new Set(current); next.delete(assignmentId); return next; });
+    } finally {
+      conversionIds.current.delete(assignmentId);
+      setConversions((current) => { const next = { ...current }; delete next[assignmentId]; return next; });
+    }
   }
 
   async function makeNormalGrade(assignmentId) {
+    if (conversionIds.current.has(assignmentId)) return;
+    conversionIds.current.add(assignmentId);
+    setConversions((current) => ({ ...current, [assignmentId]: "normal" }));
     try {
-      const next = await api.patchAssignment(assignmentId, { clear_composite: true });
+      const next = await queueAssignmentMutation(assignmentId, () => api.patchAssignment(assignmentId, { clear_composite: true }));
+      onClearSpeculativeScore?.(assignmentId);
       setOpenCompositeIds((current) => {
         const nextIds = new Set(current);
         nextIds.delete(assignmentId);
@@ -4292,6 +4348,10 @@ function CategoryCard({
       onChange(next);
     } catch (err) {
       console.error(err);
+      warning(`Could not convert grade: ${err.message}`);
+    } finally {
+      conversionIds.current.delete(assignmentId);
+      setConversions((current) => { const next = { ...current }; delete next[assignmentId]; return next; });
     }
   }
 
@@ -4477,7 +4537,8 @@ function CategoryCard({
             const replacementTone = colorAssignmentGrades
               ? letterClass(letterFromPercent(replacementScore?.percent, scale))
               : "";
-            const isComposite = Boolean(a.composite);
+            const conversion = conversions[a.id];
+            const isComposite = conversion ? conversion === "composite" : Boolean(a.composite);
             const compositeOpen = openCompositeIds.has(a.id);
             const bonusPrefix = a.is_bonus && !isBonusCategory
               ? (a.bonus_type === "category" ? "++" : "+")
@@ -4529,6 +4590,7 @@ function CategoryCard({
                       setEditingNameId(null);
                       onChange(await api.patchAssignment(a.id, { name: e.target.value }));
                     }}
+                    onKeyDown={(event) => advanceToNextGradeRow(event, "col-name")}
                   />
                   </div>
                   {assignmentFlags.length || a.comment || commentEditorId === a.id ? (
@@ -4583,14 +4645,20 @@ function CategoryCard({
                     title={scoreErrors[a.id] || undefined}
                     readOnly={isComposite}
                     onFocus={() => {
+                      if (isComposite) return;
                       setFocusedScoreId(a.id);
                       setScoreDrafts((d) => ({ ...d, [a.id]: isSpeculativeEdit ? displayValue : savedInput }));
                     }}
                     onChange={(e) => queueScoreSave(a.id, e.target.value)}
                     onBlur={async (e) => {
+                      if (isComposite) return;
                       setFocusedScoreId(null);
                       const raw = e.target.value;
                       if (speculationMode) return;
+                      if (raw === savedInput) {
+                        setScoreDrafts((drafts) => { const next = { ...drafts }; delete next[a.id]; return next; });
+                        return;
+                      }
                       if (!validScoreEntry(e.target.value)) {
                         setScoreDrafts((drafts) => ({ ...drafts, [a.id]: displayValue }));
                         setScoreErrors((errors) => ({
@@ -4606,7 +4674,7 @@ function CategoryCard({
                       }
                     }}
                     onKeyDown={(e) => {
-                      if (e.key === "Enter") e.currentTarget.blur();
+                      advanceToNextGradeRow(e, "col-score");
                     }}
                   />
                   {isReplaced ? (
@@ -4627,6 +4695,7 @@ function CategoryCard({
                   </button>
                   <AssignmentActionMenu
                     composite={isComposite}
+                    disabled={Boolean(conversion)}
                     flags={flags}
                     assignedFlagIds={(a.flag_ids || []).map(String)}
                     onToggleFlag={async (flagId) => {
@@ -4666,16 +4735,16 @@ function CategoryCard({
             {isComposite && compositeOpen ? (
               <tr className="composite-detail-row" key={`${a.id}-composite`}>
                 <td colSpan={showPointsPercent ? 4 : 3}>
-                  <CompositeEditor
+                  {conversion === "composite" ? <div className="muted" role="status">Preparing composite grade…</div> : <CompositeEditor
                     key={`${a.id}-${speculativeClearVersion}`}
                     assignment={a}
                     categoryAggregation={cat.aggregation}
                     colorAssignmentGrades={colorAssignmentGrades}
                     scale={scale}
-                    onSave={(composite) => saveComposite(a.id, composite)}
+                    onSave={(composite) => { saveComposite(a.id, composite).catch(() => {}); }}
                     speculationMode={speculationMode}
                     onSpeculativeChange={(composite) => onSpeculativeCompositeChange?.(a.id, composite)}
-                  />
+                  />}
                 </td>
               </tr>
             ) : null}

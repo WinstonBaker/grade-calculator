@@ -781,6 +781,20 @@ def update_semester(semester_id: int, body: SemesterUpdate, db: Session = Depend
     return payload
 
 
+@app.post("/api/semesters/{semester_id}/clear-overrides")
+def clear_semester_overrides(semester_id: int, db: Session = Depends(get_db)):
+    _semester_or_404(db, semester_id)
+    courses = db.query(Course).filter(Course.semester_id == semester_id).all()
+    cleared = 0
+    for course in courses:
+        if course.gp_override is not None or course.pass_fail_override is not None:
+            course.gp_override = None
+            course.pass_fail_override = None
+            cleared += 1
+    db.commit()
+    return {"cleared": cleared}
+
+
 @app.delete("/api/semesters/{semester_id}")
 def delete_semester(semester_id: int, db: Session = Depends(get_db)):
     sem = _semester_or_404(db, semester_id)

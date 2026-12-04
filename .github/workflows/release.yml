@@ -130,6 +130,8 @@ jobs:
 
             ${{ github.ref_name == 'v2.3.3' && '- Fixed semesters remaining synchronization and refined semester dropdown controls.' || '' }}
 
+            ${{ github.ref_name == 'v2.4' && '- Added expandable semester class navigation and improved grade overrides, assignment entry, and composite grades.' || '' }}
+
             ## Download
             - **Windows:** [GradeCaculatorWindowsInstaller.exe](https://github.com/${{ github.repository }}/releases/latest/download/GradeCaculatorWindowsInstaller.exe) — download and run the installer; it installs `Grade Calculator.exe` inside a `Grade Calculator` folder and creates a desktop shortcut
             - **macOS:** [GradeCalculator-macOS.dmg](https://github.com/${{ github.repository }}/releases/latest/download/GradeCalculator-macOS.dmg) — open the disk image and run `Grade Calculator.pkg`; it installs `Grade Calculator.app` inside `Applications/Grade Calculator` and creates a desktop shortcut

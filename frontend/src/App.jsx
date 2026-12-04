@@ -1,10 +1,11 @@
 import { Link, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { api, fmtGpa, fmtScore, gradeFromPercent, roundPercentForCalculation, scoreClass, setGradePaletteMapping } from "./api";
+import { api, courseGradeClass, fmtGpa, fmtPct, fmtScore, gradeFromPercent, roundPercentForCalculation, scoreClass, setGradePaletteMapping } from "./api";
 import { CreditLabelProvider, Tooltip } from "./creditLabel.jsx";
 import FeedbackBubble from "./FeedbackBubble.jsx";
 import { useToasts } from "./notifications.jsx";
 import { SEASONS, TERM_SEQUENCE, semesterSortValue, sortSemesters } from "./seasons.js";
+import { buildCourseDisplayCodes } from "./courseNames.js";
 
 import { applyThemeColors, loadAppearance, parseAppearance, resolveTermLabel, saveAppearance } from "./theme";
 import CrystalBall from "./CrystalBall.svg";
@@ -25,6 +26,7 @@ const SPECULATION_MODE_TOAST_ID = "speculation-mode-status";
 const GLOBAL_APPEARANCE_KEYS = new Set([
   "gradeColors",
   "tooltips",
+  "expandSidebarClasses",
   "colorFlaggedAssignments",
   "readableTextBackground",
   "gradeScalePresets",
@@ -621,6 +623,32 @@ export default function App() {
     [isHighSchool, namedAcademicPeriodKeys, orderedSemesters]
   );
   const semesterSectionLabel = pluralizeTermLabel(termLabel);
+  const currentClassId = isClassView ? location.pathname.split("/")[2] : null;
+  const classSemester = currentClassId ? visibleSemesters.find((semester) => (semester.courses || []).some((course) => String(course.id) === currentClassId)) : null;
+  const expandedSemester = isClassView ? classSemester : location.pathname === "/courses" ? visibleSemesters.find((semester) => String(semester.id) === String(selectedSemester)) : null;
+  const sidebarCourseCodes = buildCourseDisplayCodes(visibleSemesters, null, activeAppearance.semesterTitles);
+  function sidebarClassLinks(semester, academicPeriod = null) {
+    if (appearance.expandSidebarClasses === false || !expandedSemester || String(semester.id) !== String(expandedSemester.id)) return null;
+    const courses = [...(semester.courses || [])].sort((a, b) => String(sidebarCourseCodes.get(a.id) || a.code || "").localeCompare(String(sidebarCourseCodes.get(b.id) || b.code || ""), undefined, { numeric: true, sensitivity: "base" }));
+    return <div className="sidebar-class-list" aria-label={`Classes in ${semester.name}`}>
+      {courses.map((course) => {
+        const params = new URLSearchParams({ gradebook: selectedGradebookId, term: String(semester.id) });
+        if (academicPeriod) params.set("academicPeriod", academicPeriod);
+        const label = activeAppearance.classType === "named" ? course.code : sidebarCourseCodes.get(course.id) || course.display_code || course.code;
+        const showScore = activeAppearance.showScore === true;
+        const showWeighted = activeAppearance.weightedGpa === true && activeAppearance.wgpaInSidebar === true;
+        const points = course.gp_override === -1 ? null : showWeighted ? course.quality_points : course.base_quality_points ?? course.quality_points;
+        const hasPercent = course.percent != null && Number.isFinite(Number(course.percent));
+        const percentTone = activeAppearance.gradeColors === false ? "" : course.gp_override === -1 ? "letter-neutral" : hasPercent ? courseGradeClass(course) : "";
+        const metric = showScore ? fmtScore(course.score) : fmtGpa(points);
+        return <Link key={course.id} to={`/courses/${course.id}?${params.toString()}`} className={`sidebar-class-link${String(course.id) === currentClassId ? " active" : ""}`} aria-current={String(course.id) === currentClassId ? "page" : undefined}>
+          <span className="sidebar-class-name" title={label}>{label}</span>
+          <span className={`sidebar-class-percent mono ${percentTone}`}>{hasPercent ? `${fmtPct(course.percent)}%` : ""}</span>
+          <span className={`sidebar-class-metric mono ${showScore && course.score != null ? scoreClass(course.score) : ""}`} aria-label={metric === "—" ? undefined : `${showScore ? "Score" : showWeighted ? "Weighted grade point" : "Grade point"}: ${metric}`}>{metric === "—" ? "" : metric}</span>
+        </Link>;
+      })}
+    </div>;
+  }
   const selectedSemesterRecord = visibleSemesters.find((semester) => String(semester.id) === String(selectedSemester));
   const backendAcademicPeriodNames = useMemo(() => Object.fromEntries(
     academicYears
@@ -1574,7 +1602,7 @@ export default function App() {
               <div className="nav-list">
                 {isHighSchool ? (dataLoaded ? sidebarAcademicYears.map((group) => {
                   const first = group.semesters[0];
-                  const active = location.pathname.startsWith("/courses") && resolvedAcademicYear === group.key;
+                  const active = !isClassView && location.pathname.startsWith("/courses") && resolvedAcademicYear === group.key;
                   const showSidebarWgpa = activeAppearance.weightedGpa === true && activeAppearance.wgpaInSidebar === true;
                   const periodGpas = highSchoolPeriodGpas[String(group.key)] || {};
                   const sidebarGpa = showSidebarWgpa ? periodGpas.wgpa : periodGpas.gpa;
@@ -1590,8 +1618,8 @@ export default function App() {
                     highSchoolPeriodScores,
                   );
                   return (
+                    <div key={group.key}>
                     <Link
-                      key={group.key}
                       to={`/courses?gradebook=${selectedGradebookId}&academicPeriod=${encodeURIComponent(group.label)}&term=${first?.id || ""}`}
                       className={`nav-link semester-link ${active ? "active" : ""}`}
                     >
@@ -1605,12 +1633,14 @@ export default function App() {
                         </span>
                       ) : null}
                     </Link>
+                    {expandedSemester && group.semesters.some((semester) => String(semester.id) === String(expandedSemester.id)) ? sidebarClassLinks(expandedSemester, group.label) : null}
+                    </div>
                   );
                 }) : null) : (dataLoaded ? visibleSemesters.map((sem) => (
+                  <div key={sem.id}>
                   <NavLink
-                    key={sem.id}
                     to={`/courses?gradebook=${selectedGradebookId}&term=${sem.id}`}
-                    className={() => `nav-link semester-link ${selectedSemester === String(sem.id) ? "active" : ""}`}
+                    className={() => `nav-link semester-link ${!isClassView && selectedSemester === String(sem.id) ? "active" : ""}`}
                   >
                     <span>{configuredTermNames[String(sem.id)] ? `${sem.year} ${configuredTermNames[String(sem.id)]}` : sem.name}</span>
                     {(activeAppearance.weightedGpa === true && activeAppearance.wgpaInSidebar === true ? sem.term_wgpa : sem.term_gpa) != null ? (
@@ -1622,6 +1652,8 @@ export default function App() {
                       </span>
                     ) : null}
                   </NavLink>
+                  {sidebarClassLinks(sem)}
+                  </div>
                 )) : null)}
               </div>
               <form className="semester-add" onSubmit={addSemester}>

@@ -2286,3 +2286,25 @@ def test_reorder_categories(tmp_path):
         assert missing.status_code == 400
     finally:
         teardown()
+
+
+def test_clear_semester_overrides_is_scoped_and_preserves_other_data(tmp_path):
+    client = make_client(tmp_path)
+    try:
+        semester_id = client.get("/api/semesters").json()[0]["id"]
+        other_semester = client.post("/api/semesters", json={"year": 2031, "season": "spring"}).json()["id"]
+        first = client.post("/api/courses", json={"semester_id": semester_id, "code": "TEST 101", "gp_override": 3.0, "final_gp_override": 4.0}).json()["id"]
+        second = client.post("/api/courses", json={"semester_id": semester_id, "code": "TEST 102", "credit_mode": "pass_fail"}).json()["id"]
+        other = client.post("/api/courses", json={"semester_id": other_semester, "code": "TEST 103", "gp_override": 2.0}).json()["id"]
+        assert client.patch(f"/api/courses/{second}", json={"pass_fail_override": "S"}).status_code == 200
+        assert client.post(f"/api/semesters/{semester_id}/clear-overrides?gradebook_id=gradebook-2").status_code == 404
+        response = client.post(f"/api/semesters/{semester_id}/clear-overrides")
+        assert response.status_code == 200
+        assert response.json()["cleared"] == 2
+        assert client.get(f"/api/courses/{first}").json()["gp_override"] is None
+        assert client.get(f"/api/courses/{first}").json()["final_gp_override"] == 4.0
+        assert client.get(f"/api/courses/{second}").json()["pass_fail_override"] is None
+        assert client.get(f"/api/courses/{other}").json()["gp_override"] == 2.0
+        assert client.post(f"/api/semesters/{semester_id}/clear-overrides").json()["cleared"] == 0
+    finally:
+        teardown()

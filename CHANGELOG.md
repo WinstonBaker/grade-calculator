@@ -1,5 +1,10 @@
 # Changelog
 
+## v2.4
+
+- Added an optional expandable sidebar showing classes and grades for the current semester.
+- Improved grade overrides, assignment entry, composite grades, and flagged assignment controls.
+
 ## v2.3.3
 
 - Fixed synchronization of semesters remaining across gradebooks and refined semester dropdown controls.

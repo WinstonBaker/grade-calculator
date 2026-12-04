@@ -118,6 +118,7 @@ export const api = {
   createCourse: (body) => req("/api/courses", { method: "POST", headers, body: JSON.stringify(body) }),
   course: (id) => req(`/api/courses/${id}`),
   patchCourse: (id, body) => req(`/api/courses/${id}`, { method: "PATCH", headers, body: JSON.stringify(body) }),
+  clearSemesterOverrides: (id) => req(`/api/semesters/${id}/clear-overrides`, { method: "POST" }),
   deleteCourse: (id) => req(`/api/courses/${id}`, { method: "DELETE" }),
   updateScale: (id, rows, pass_fail = null, minimum_passing_letter = null) =>
     req(`/api/courses/${id}/scale`, { method: "PUT", headers, body: JSON.stringify({ rows, pass_fail, minimum_passing_letter }) }),

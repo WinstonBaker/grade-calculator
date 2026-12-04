@@ -1967,6 +1967,20 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
           </label>
           <label className="appearance-toggle">
             <span>
+              <strong>Expand Sidebar Classes</strong>
+              <small>Show classes in the sidebar when a semester or class is open.</small>
+            </span>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={appearance.expandSidebarClasses !== false}
+              onChange={(e) =>
+                onAppearanceChange((current) => ({ ...current, expandSidebarClasses: e.target.checked }))
+              }
+            />
+          </label>
+          <label className="appearance-toggle">
+            <span>
               <strong>Show Tooltips</strong>
               <small>Show information icons and their hover descriptions throughout the app.</small>
             </span>
