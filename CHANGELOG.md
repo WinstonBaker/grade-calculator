@@ -1,5 +1,10 @@
 # Changelog
 
+## v2.4.2
+
+- Improved grade progression chart marker spacing and line layering.
+- Refined semester dashboard layout and class entry alignment.
+
 ## v2.4.1
 
 - Added semester-wide speculation with a summary of hypothetical changes.

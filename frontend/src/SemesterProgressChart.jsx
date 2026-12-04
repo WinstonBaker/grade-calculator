@@ -451,6 +451,23 @@ export default function SemesterProgressChart({ semesterId, locked = false, onLo
   const yPct = (value) => margin.top + ((pctMax - value) / (pctMax - pctMin || 1)) * plotHeight;
   const yMetric = (value) => margin.top + ((metricMax - value) / (metricMax - metricMin || 1)) * plotHeight;
   const yValue = (value) => isPercentChart ? yPct(value) : yMetric(value);
+  // Keep identical values together as a pie; separate only nearby distinct values.
+  const markerOffset = (values, value) => {
+    const unique = [...new Set(values.filter((item) => item != null && Number.isFinite(Number(item))).map((item) => Number(item).toFixed(6)))].map(Number).sort((a, b) => yValue(a) - yValue(b));
+    const position = unique.findIndex((item) => item.toFixed(6) === Number(value).toFixed(6));
+    if (position < 0) return 0;
+    let start = position;
+    let end = position;
+    while (start > 0 && Math.abs(yValue(unique[start]) - yValue(unique[start - 1])) < 10) start--;
+    while (end < unique.length - 1 && Math.abs(yValue(unique[end + 1]) - yValue(unique[end])) < 10) end++;
+    if (start === end) return 0;
+    return (position - (start + end) / 2) * 7;
+  };
+  const snapshotMarkerOffset = (snap, value) => {
+    const values = showClasses ? series.map((item) => classPointValue((snap.courses || []).find((row) => row.course_id === item.courseId))) : [];
+    if (showOverall) values.push(overallValue(snap));
+    return markerOffset(values, value);
+  };
 
   const pctTicks = [];
   const firstPctTick = Math.ceil((pctMin - 1e-8) / pctMinorStep) * pctMinorStep;
@@ -799,7 +816,7 @@ export default function SemesterProgressChart({ semesterId, locked = false, onLo
                   key={`progression-line-${group.startIndex}-${group.endIndex}-${index}`}
                   className={group.hasOverall ? `gpa-trend-line cumulative grade-progress-gpa ${showOverallScore ? "grade-progress-score" : ""}` : "grade-progress-line"}
                   style={{ stroke: group.color }}
-                  points={`${pointX(displayedSnapshots[group.startIndex], group.startIndex)},${yValue(group.previousValue)} ${pointX(displayedSnapshots[group.endIndex], group.endIndex)},${yValue(group.currentValue)}`}
+                  points={`${pointX(displayedSnapshots[group.startIndex], group.startIndex) + snapshotMarkerOffset(displayedSnapshots[group.startIndex], group.previousValue)},${yValue(group.previousValue)} ${pointX(displayedSnapshots[group.endIndex], group.endIndex) + snapshotMarkerOffset(displayedSnapshots[group.endIndex], group.currentValue)},${yValue(group.currentValue)}`}
                   fill="none"
                 />
               ))}
@@ -808,13 +825,13 @@ export default function SemesterProgressChart({ semesterId, locked = false, onLo
                   key={`foreground-progression-line-${group.startIndex}-${group.endIndex}-${index}`}
                   className="grade-progress-line grade-progress-line-foreground"
                   style={{ stroke: group.color }}
-                  points={`${pointX(displayedSnapshots[group.startIndex], group.startIndex)},${yValue(group.previousValue)} ${pointX(displayedSnapshots[group.endIndex], group.endIndex)},${yValue(group.currentValue)}`}
+                  points={`${pointX(displayedSnapshots[group.startIndex], group.startIndex) + snapshotMarkerOffset(displayedSnapshots[group.startIndex], group.previousValue)},${yValue(group.previousValue)} ${pointX(displayedSnapshots[group.endIndex], group.endIndex) + snapshotMarkerOffset(displayedSnapshots[group.endIndex], group.currentValue)},${yValue(group.currentValue)}`}
                   fill="none"
                   pointerEvents="none"
                 />
               ))}
               {progressionLineGroups.filter((group) => group.hasOverall).map((group, index) => (
-                <polyline key={`overall-top-line-${index}`} className={`gpa-trend-line cumulative grade-progress-gpa ${showOverallScore ? "grade-progress-score" : ""}`} style={{ stroke: group.color }} points={`${pointX(displayedSnapshots[group.startIndex], group.startIndex)},${yValue(group.previousValue)} ${pointX(displayedSnapshots[group.endIndex], group.endIndex)},${yValue(group.currentValue)}`} fill="none" pointerEvents="none" />
+                <polyline key={`overall-top-line-${index}`} className={`gpa-trend-line cumulative grade-progress-gpa ${showOverallScore ? "grade-progress-score" : ""}`} style={{ stroke: group.color }} points={`${pointX(displayedSnapshots[group.startIndex], group.startIndex) + snapshotMarkerOffset(displayedSnapshots[group.startIndex], group.previousValue)},${yValue(group.previousValue)} ${pointX(displayedSnapshots[group.endIndex], group.endIndex) + snapshotMarkerOffset(displayedSnapshots[group.endIndex], group.currentValue)},${yValue(group.currentValue)}`} fill="none" pointerEvents="none" />
               ))}
               {displayedSnapshots.map((snap, index) => {
                 const gpaMarked = selected.has(gpaKey(snap.id));
@@ -891,7 +908,7 @@ export default function SemesterProgressChart({ semesterId, locked = false, onLo
                   />
                   {plottedPoints.length
                     ? pointGroups.map((group) => {
-                        const cx = pointX(snap, index);
+                        const cx = pointX(snap, index) + snapshotMarkerOffset(snap, group.value);
                         const cy = yValue(group.value);
                         const focusedPoint = group.points.find((point) => (
                           (point.kind === "course" && point.item.courseId === foregroundCourseId)
@@ -902,7 +919,7 @@ export default function SemesterProgressChart({ semesterId, locked = false, onLo
                         const renderedPoints = focusedPoint ? [focusedPoint] : group.points;
                         if (renderedPoints.length === 1) {
                           const point = renderedPoints[0];
-                          const radius = point.marked || point.focused || hover === index ? 8 : 6.5;
+                          const radius = point.marked || point.focused || hover === index ? 5.6 : 4.55;
                           return (
                             <circle
                               key={`${point.kind}-${point.kind === "course" ? point.item.courseId : "overall"}`}
@@ -982,32 +999,16 @@ export default function SemesterProgressChart({ semesterId, locked = false, onLo
                       <circle
                         key={`foreground-course-point-${snap.id}-${foregroundCourseId}`}
                         className="grade-progress-dot is-foreground-course is-foreground-top"
-                        cx={pointX(snap, index)}
+                        cx={pointX(snap, index) + snapshotMarkerOffset(snap, value)}
                         cy={yValue(value)}
-                        r={focused?.snapshotId === snap.id ? 8 : 6.5}
+                        r={focused?.snapshotId === snap.id ? 5.6 : 4.55}
                         fill={series.find((item) => item.courseId === foregroundCourseId)?.color}
                         pointerEvents="none"
                       />
                     );
                   })
                 : null}
-              {showOverall
-                ? displayedSnapshots.map((snap, index) => {
-                    const value = overallValue(snap);
-                    if (value == null || !Number.isFinite(Number(value))) return null;
-                    return (
-                      <circle
-                        key={`foreground-overall-point-${snap.id}`}
-                        className="grade-progress-dot is-foreground-overall is-foreground-top"
-                        cx={pointX(snap, index)}
-                        cy={yValue(Number(value))}
-                        r={focused?.snapshotId === snap.id ? 7 : 5.5}
-                        fill={overallPointColor}
-                        pointerEvents="none"
-                      />
-                    );
-                  })
-                : null}
+
             </svg>
           </div>
           <div className="grade-progress-axis-spacing" role="group" aria-label="Date spacing">

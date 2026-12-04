@@ -2257,7 +2257,7 @@ a {
 
 .course-add-form > .btn {
   align-self: flex-end;
-  margin-bottom: 4px;
+  margin-bottom: 0;
 }
 
 table {
@@ -2457,6 +2457,11 @@ th button.active {
 }
 
 .term-accordion-link {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 12px;
+  row-gap: 4px;
   min-width: 0;
   flex: 1;
   color: inherit;
@@ -2895,6 +2900,10 @@ th button.active {
 
 .course-code-box label:first-child {
   min-width: 60px;
+}
+
+.course-code-box .missing-field-wrap {
+  transform: translateY(2px);
 }
 
 .course-code-box .input {
@@ -10571,3 +10580,10 @@ tbody tr {
 .speculation-changes-header, .speculation-changes-group { min-width: calc(var(--speculation-name-width) + 82px + var(--speculation-grade-width) + var(--speculation-grade-width)); }
 .speculation-empty-score { opacity: 0.45; }
 .speculation-changes-assignment > :nth-child(2), .speculation-changes-assignment > :nth-child(4) { white-space: nowrap; }
+
+.course-grouping-panel .term-accordion-link { display: grid; grid-template-columns: minmax(8rem, max-content) minmax(0, 1fr); align-items: center; gap: 12px; }
+.course-grouping-panel .term-accordion-link .term-accordion-title { margin: 0; font-weight: 515; font-size: 0.835rem; line-height: 1.3; align-self: center; }
+.course-grouping-panel .term-accordion-link .term-accordion-meta { align-self: center; }
+@media (max-width: 620px) { .course-grouping-panel .term-accordion-link { grid-template-columns: 1fr; gap: 3px; } }
+
+.course-grouping-panel .term-accordion-head, .course-grouping-panel .term-accordion-actions, .course-grouping-panel .term-include-checkbox { align-items: center; }
