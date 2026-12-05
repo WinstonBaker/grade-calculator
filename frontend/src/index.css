@@ -1900,6 +1900,8 @@ a {
 }
 
 .gpa-dashboard-topbar { align-items: flex-end; }
+.gpa-dashboard-controls { flex-wrap: wrap; }
+.gpa-dashboard-control { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
 .semester-topbar { margin-bottom: 12px; }
 .semester-topbar .topbar-actions > .btn.danger { height: 2.4rem; display: inline-flex; align-items: center; }
 
@@ -2255,6 +2257,17 @@ a {
   border-top: 1px solid var(--line);
 }
 
+.transfer-row-input { width: 100%; min-width: 0; padding: 2px 0; color: inherit; font: inherit; background: transparent; border: 0; border-bottom: 1px solid transparent; outline: none; }
+.transfer-row-input:focus { border-bottom-color: var(--gold); }
+.transfer-course-table { table-layout: fixed; }
+.transfer-course-table th:nth-child(2), .transfer-course-table td:nth-child(2) { width: 7ch; white-space: nowrap; }
+.transfer-course-table td:nth-child(2) .transfer-row-input { width: 6ch; }
+.transfer-course-table th:last-child { width: 56px; }
+.transfer-note-input { text-overflow: ellipsis; }
+.transfer-note-input:focus { text-overflow: clip; }
+.transfer-note-popover { position: fixed; z-index: 1000; box-sizing: border-box; padding: 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-raised); color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none; box-shadow: 0 8px 24px rgba(0,0,0,.25); }
+.transfer-row-actions { position: relative; text-align: right; }
+
 .course-add-form > .btn {
   align-self: flex-end;
   margin-bottom: 0;
@@ -2297,6 +2310,7 @@ th button.active {
 }
 
 .course-list-table th button { white-space: nowrap; }
+.course-list-header-label { color: var(--muted); font-weight: 600; }
 .course-sort-arrow { display: inline-block; width: 1em; text-align: right; }
 
 .course-list-table td:first-child a {
@@ -2932,6 +2946,11 @@ th button.active {
   width: 100%;
   box-sizing: border-box;
 }
+
+.transfer-note-field { width: 180px; }
+.transfer-dashboard-options { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; }
+.transfer-dashboard-options h2 { flex-basis: 100%; margin: 0; font-size: 0.8rem; color: var(--muted); text-transform: none; }
+.transfer-dashboard-options .checkbox { font-size: 0.85rem; }
 
 .course-code-fields .muted {
   font-size: 0.78rem;
@@ -10587,3 +10606,40 @@ tbody tr {
 @media (max-width: 620px) { .course-grouping-panel .term-accordion-link { grid-template-columns: 1fr; gap: 3px; } }
 
 .course-grouping-panel .term-accordion-head, .course-grouping-panel .term-accordion-actions, .course-grouping-panel .term-include-checkbox { align-items: center; }
+
+.cat-card table.cat-scores tr.assignment-row-readable .assignment-score-pill.has-readable-percent { position: relative; border-radius: 0 8px 8px 0; outline: none; box-shadow: inset 0 1px var(--line), inset 0 -1px var(--line), inset -1px 0 var(--line); }
+.assignment-readable-percent { position: absolute; right: 100%; top: 0; height: 24px; display: inline-flex; align-items: center; padding: 0 2px 0 6px; white-space: nowrap; background: var(--bg-raised); border-radius: 8px 0 0 8px; box-shadow: inset 1px 0 var(--line), inset 0 1px var(--line), inset 0 -1px var(--line); }
+.cat-card table.cat-scores tr.cat-score-dropped .assignment-readable-percent { color: var(--muted); text-decoration: line-through; }
+
+/* Join the assignment name and its annotations into one readable pill. */
+.cat-card table.cat-scores tr.assignment-row-readable .assignment-name-cell { display: inline-flex; width: fit-content; max-width: 100%; height: 24px; box-sizing: border-box; gap: 3px; padding: 0 3px; border-radius: 8px; outline: 1px solid var(--line); background: var(--bg-raised); }
+.cat-card table.cat-scores tr.assignment-row-readable .assignment-name-pill,
+.cat-card table.cat-scores tr.assignment-row-readable .assignment-annotation-pill { height: auto; padding: 0; outline: none; background: transparent; }
+.cat-card table.cat-scores tr.assignment-row-readable .assignment-name-pill { gap: 3px; }
+.cat-card table.cat-scores tr.assignment-row-readable .assignment-name-pill .composite-toggle-spacer { display: none; }
+
+.cat-card table.cat-scores tr.assignment-row-readable .assignment-score-pill.has-readable-percent .input { min-width: 3ch; }
+.assignment-readable-percent { right: calc(100% - 1px); padding-left: 9px; padding-right: 9px; }
+
+.cat-card table.cat-scores tr.assignment-row-readable .assignment-name-cell:has(.composite-toggle-spacer) { margin-left: 21px; max-width: calc(100% - 21px); }
+
+.cat-card table.cat-scores tr.assignment-row-readable .assignment-score-pill.has-readable-percent { box-shadow: none; padding-right: 9px; }
+.cat-card table.cat-scores tr.assignment-row-readable .assignment-readable-percent { right: 100%; box-shadow: none; }
+
+.cat-card table.cat-scores tr.assignment-row-readable .assignment-name-cell:has(.composite-toggle-spacer) { margin-left: 16px; padding-left: 8px; max-width: calc(100% - 16px); }
+
+/* One continuous background spans the percentage and editable score. */
+.cat-card table.cat-scores tr.assignment-row-readable .assignment-score-pill.has-readable-percent { background: transparent; isolation: isolate; font-family: "IBM Plex Mono", monospace; }
+.cat-card table.cat-scores tr.assignment-row-readable .assignment-score-pill.has-readable-percent::before { content: ""; position: absolute; top: 0; bottom: 0; left: calc(0px - var(--readable-percent-width)); right: 0; z-index: -1; border-radius: 8px; background: var(--bg-raised); }
+.cat-card table.cat-scores tr.assignment-row-readable .assignment-readable-percent { background: transparent; }
+
+.cat-card table.cat-scores tr.assignment-row-readable .assignment-points-percent-text { position: relative; z-index: 1; }
+
+@media (max-width: 1050px) {
+  .mobile-speculation-toggle { left: 34px; right: auto; bottom: max(18px, env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: center; gap: 8px; }
+  .mobile-speculation-summary .speculation-summary { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+  .mobile-speculation-summary .letter-hero-circle { width: 44px; min-width: 44px; height: 44px; min-height: 44px; border: 2px solid color-mix(in srgb, currentColor 45%, transparent); }
+  .main.main-with-speculation-control { padding-bottom: 170px; }
+}
+
+.mobile-speculation-summary .letter.letter-hero-circle { background: linear-gradient(color-mix(in srgb, currentColor 18%, transparent), color-mix(in srgb, currentColor 18%, transparent)), color-mix(in srgb, var(--bg-raised) 90%, transparent); }

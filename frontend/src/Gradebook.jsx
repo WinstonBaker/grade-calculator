@@ -414,7 +414,10 @@ function speculativeAssignment(assignment, raw, category, gradingMode) {
   const expression = parseScoreExpression(text);
   if (expression && Number.isFinite(expression.earned) && Number.isFinite(expression.possible)
       && (expression.possible !== 0 || pointsBased)) {
-    return { ...assignment, display: text, score_input: text, earned: expression.earned, possible: expression.possible };
+    const display = pointsBased
+      ? `${formatGradeNumber(expression.earned)}/${formatGradeNumber(expression.possible)}`
+      : expression.possible === 0 ? formatGradeNumber(expression.earned) : formatGradeNumber((100 * expression.earned) / expression.possible);
+    return { ...assignment, display, score_input: text, earned: expression.earned, possible: expression.possible };
   }
 
   const ratio = text.match(/^(-?\d+(?:\.\d+)?)\s*[/,]\s*(-?\d+(?:\.\d+)?)$/);
@@ -519,7 +522,6 @@ function speculativeCategoryPercent(category, categories, seen = new Set()) {
   const regular = (category.assignments || [])
     .filter((assignment) => !assignment.is_bonus)
     .map((assignment) => assignmentPercent({
-      display: assignment.display,
       earned: assignment.earned,
       possible: assignment.possible,
       isBonus: false,
@@ -889,7 +891,7 @@ function weightedCourseSummary(course) {
   const used = regular
     .map((category) => [
       speculativeCategoryEffectiveWeight(category),
-      course?.speculative ? speculativeCategoryPercent(category, course.categories) : Number(category.percent),
+      course?.speculative ? speculativeCategoryPercent(category, course.categories) : category.percent == null ? null : Number(category.percent),
     ])
     .filter(([weight, percent]) => Number.isFinite(weight) && weight > 0 && Number.isFinite(percent));
   if (!used.length) return null;
@@ -1646,13 +1648,13 @@ export default function Gradebook({ onChange, colorAssignmentGrades = true, flag
     ? actualGradeTone
     : displayCourse.credit_mode === "pass_fail" ? courseGradeClass(displayCourse) : letterClass(pctLetter);
   const flaggedItems = flaggedAssignmentsForCourse(course, flags);
-  const speculationLetter = trueGrade.letter || course.letter || "—";
-  const speculationTone = actualGradeTone;
+  const speculationLetter = hypotheticalOverride ? hypotheticalOverride.letter || "—" : trueGrade.letter || course.letter || "—";
+  const speculationTone = hypotheticalOverride ? courseGradeClass(hypotheticalOverride) : actualGradeTone;
   const speculationSummary = {
     letter: speculationLetter,
     percentText: fmtPct(displayCoursePercent),
     tone: speculationTone,
-    speculative: speculationPreview,
+    speculative: speculationPreview || Boolean(hypotheticalOverride),
   };
 
   function fillSpeculativeAssignments(bound) {
@@ -4593,6 +4595,7 @@ function CategoryCard({
               : "";
             const assignmentFlags = flagsForAssignment(a, flags);
             const rowFlag = assignmentFlags[0];
+            const readablePointsPercent = Boolean(showPointsPercent && pointsPercent != null && assignmentFlags.length && colorFlaggedAssignments && readableTextBackground);
             const rowClassName = [
               isDropped ? "cat-score-dropped" : "",
               assignmentFlags.length ? "assignment-row-flagged" : "",
@@ -4672,11 +4675,11 @@ function CategoryCard({
               </td>
               {showPointsPercent ? (
                 <td className={`col-points-percent mono ${scoreTone} ${isSpeculativeEdit ? "speculative-grade" : ""}`.trim()}>
-                  {pointsPercent == null ? null : `${formatGradeNumber(pointsPercent)}% =`}
+                  {pointsPercent == null ? null : <span className="assignment-points-percent-text">{`${formatGradeNumber(pointsPercent)}% =`}</span>}
                 </td>
               ) : null}
               <td className="col-score">
-                <div className={`assignment-score-cell assignment-score-pill ${bonusPrefix ? "has-bonus" : ""} ${denominatorOnly ? "is-denominator-only" : ""} ${isReplaced ? "is-replaced" : ""}`.trim()}>
+                <div className={`assignment-score-cell assignment-score-pill ${readablePointsPercent ? "has-readable-percent" : ""} ${bonusPrefix ? "has-bonus" : ""} ${denominatorOnly ? "is-denominator-only" : ""} ${isReplaced ? "is-replaced" : ""}`.trim()} style={readablePointsPercent ? { "--readable-percent-width": `calc(${`${formatGradeNumber(pointsPercent)}% =`.length}ch + 18px)` } : undefined}>
                   {bonusPrefix ? (
                     <span className="assignment-bonus-prefix" aria-label={`${bonusPrefix} bonus`}>
                       {bonusPrefix}
@@ -4687,7 +4690,7 @@ function CategoryCard({
                     placeholder={scorePlaceholder}
                     value={draft}
                     style={assignmentFlags.length && colorFlaggedAssignments
-                      ? { width: `${Math.max(6, Math.min(19, String(draft ?? "").length))}ch` }
+                      ? { width: `${Math.max(readablePointsPercent ? 3 : 6, Math.min(19, String(draft ?? "").length))}ch` }
                       : undefined}
                     aria-invalid={Boolean(scoreErrors[a.id])}
                     title={scoreErrors[a.id] || undefined}
@@ -4695,14 +4698,17 @@ function CategoryCard({
                     onFocus={() => {
                       if (isComposite) return;
                       setFocusedScoreId(a.id);
-                      setScoreDrafts((d) => ({ ...d, [a.id]: isSpeculativeEdit ? displayValue : savedInput }));
+                      setScoreDrafts((d) => ({ ...d, [a.id]: savedInput }));
                     }}
                     onChange={(e) => queueScoreSave(a.id, e.target.value)}
                     onBlur={async (e) => {
                       if (isComposite) return;
                       setFocusedScoreId(null);
                       const raw = e.target.value;
-                      if (speculationMode) return;
+                      if (speculationMode) {
+                        setScoreDrafts((drafts) => { const next = { ...drafts }; delete next[a.id]; return next; });
+                        return;
+                      }
                       if (raw === savedInput) {
                         setScoreDrafts((drafts) => { const next = { ...drafts }; delete next[a.id]; return next; });
                         return;

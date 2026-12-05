@@ -7,12 +7,11 @@ import { ExamImpactStats } from "./ExamImpact.jsx";
 import { TERM_SEQUENCE, semesterSortValue, sortSemesters } from "./seasons.js";
 import { buildCourseDisplayCodes } from "./courseNames.js";
 
-function AnimatedValue({ value, format, integerFrames = false }) {
+function AnimatedValue({ value, format, animationFormat = format, integerFrames = false }) {
   const animated = useAnimatedNumber(value, 600, { integerFrames });
-  return <>{format(animated)}</>;
+  return <>{(animated === value ? format : animationFormat)(animated)}</>;
 }
 
-const fmtAnimatedScore = (value) => fmtScore(value == null ? null : Number(Number(value).toFixed(4)));
 const fmtAnimatedHundredth = (value) => fmtScore(value == null ? null : Number(Number(value).toFixed(2)));
 const fmtUnitValue = (value) => {
   const number = Number(value);
@@ -37,6 +36,16 @@ function isGradedCreditSummaryCourse(course) {
 
 function isDashboardVisibleCourse(course) {
   return Boolean(course) && course.gp_override !== -1;
+}
+
+function transferSummaryCourse(entry) {
+  const digits = String(entry.name || "").match(/\d+/)?.[0] || "";
+  const level = digits.length === 3 ? Math.floor(Number(digits) / 100) * 100 : digits.length === 4 ? Math.floor(Number(digits) / 1000) * 1000 : null;
+  return { id: `transfer:${entry.id}`, code: entry.name, credits: entry.credits, letter: "TR", isTransfer: true, quality_points: null, score: null, percent: null, level_band: level == null ? "other" : String(level) };
+}
+
+function termsForTransferSummary(terms, enabled) {
+  return terms.map((term) => term.season === "transfer" ? { ...term, courses: enabled ? (term.transfer_credits || []).map(transferSummaryCourse) : [] } : term);
 }
 
 function isPassingCreditSummaryCourse(course) {
@@ -523,7 +532,7 @@ function DistributionTable({ distribution, courses = [], displayCodes = new Map(
       <tbody>{[...items].sort((a, b) => (b.semesterOrder ?? 0) - (a.semesterOrder ?? 0)).map((course) => (
         <tr key={course.id}>
           <td><Link to={courseHref?.(course) || `/courses/${course.id}`}>{displayCodes.get(course.id) || course.display_code || course.code || course.course_code || course.name || "Class"}</Link></td>
-          <td className={passFail ? "" : `mono ${dashboardCourseGradeClass(course)}`}>
+          <td className={passFail ? "" : `mono ${distributionCoursePercent(course) == null ? "letter-neutral" : dashboardCourseGradeClass(course)}`}>
             {passFail ? <span className={`letter ${dashboardCourseGradeClass(course)}`}>{course.pass_fail_override || course.letter || "—"}</span> : distributionCoursePercent(course) == null ? "--" : `${fmtPct(distributionCoursePercent(course), 2)}%`}
             {course.gp_override != null || course.pass_fail_override != null ? <span className="grade-override-marker percentage-override-marker" aria-label="Grade overridden">*</span> : null}
           </td>
@@ -998,10 +1007,10 @@ function GpaTrendChart({ terms, overallClasses = [], gpaCap, targetGp = 4, color
 
   if (!hasPlottedPoints) {
     return (
-      <section className="panel gpa-trends" aria-label="GPA trends">
+      <section className="panel gpa-trends" aria-label={`${termLabel} trends`}>
         <div className="gpa-trends-head">
           <div>
-            <h2>GPA trends</h2>
+            <h2>{termLabel} Trends</h2>
           </div>
         </div>
         <div className="gpa-trends-chart gpa-trends-empty">
@@ -1041,10 +1050,10 @@ function GpaTrendChart({ terms, overallClasses = [], gpaCap, targetGp = 4, color
   const active = hover == null ? null : points[hover];
   const targetY = y(metric === "score" ? 0 : Number(targetGp));
   return (
-    <section className="panel gpa-trends" aria-label="GPA trends">
+    <section className="panel gpa-trends" aria-label={`${termLabel} trends`}>
       <div className="gpa-trends-head">
           <div>
-            <h2>GPA trends</h2>
+            <h2>{termLabel} Trends</h2>
           </div>
         <div className="gpa-trends-toggle" role="group" aria-label="Trend metric">
           <button className={metric === "gpa" ? "active" : ""} type="button" onClick={() => { setMetric("gpa"); setHover(null); }}>
@@ -1249,7 +1258,7 @@ function CourseCodeStats({ terms, letterOrder = FALLBACK_LETTERS, embedded = fal
     const buckets = new Map();
     for (const term of terms.filter((t) => t.included)) {
       for (const course of term.courses) {
-        if (course.quality_points == null && course.credit_mode !== "pass_fail") continue;
+        if (!course.isTransfer && course.quality_points == null && course.credit_mode !== "pass_fail") continue;
         const code = subjectPrefix(course.code);
         const cur = buckets.get(code) || {
           code,
@@ -1390,29 +1399,29 @@ function CourseCodeStats({ terms, letterOrder = FALLBACK_LETTERS, embedded = fal
                                   <th>Class</th>
                                   <th>Percent</th>
                                   {showCredits ? <th>{creditTerms.label}</th> : null}
-                                  <th>Letter grade</th>
                                   <th>Score</th>
+                                  <th>Letter grade</th>
                                 </tr>
                               </thead>
                               <tbody>
                                 {r.items.map((course) => (
                                   <tr key={`code-${r.code}-${course.id}`}>
                                     <td>
-                                      <Link to={courseHref?.(course) || `/courses/${course.id}`}>
+                                      {course.isTransfer ? course.code : <Link to={courseHref?.(course) || `/courses/${course.id}`}>
                                         {displayCodes.get(course.id) || course.display_code || course.code || "Class"}
-                                      </Link>
+                                      </Link>}
                                     </td>
-                                    <td className={`mono ${course.gp_override === -1 ? "letter-neutral" : dashboardCourseGradeClass(course)}`}>
+                                    <td className={`mono ${course.percent == null || course.gp_override === -1 ? "letter-neutral" : dashboardCourseGradeClass(course)}`}>
                                       {fmtPct(course.percent)}
                                     </td>
                                     {showCredits ? <td className="mono">{fmtUnitValue(course.credits)}</td> : null}
+                                    <td className={`mono ${scoreClass(course.score)}`}>{fmtScore(course.score)}</td>
                                     <td>
                                       <span className="course-letter-display">
-                                        <span className={`letter ${dashboardCourseGradeClass(course)}`}>{course.letter || "—"}</span>
+                                        <span className={`letter ${course.isTransfer ? "letter-neutral" : dashboardCourseGradeClass(course)}`}>{course.letter || "—"}</span>
                                         {course.gp_override != null || course.pass_fail_override != null ? <span className="grade-override-marker" aria-label="Grade overridden">*</span> : null}
                                       </span>
                                     </td>
-                                    <td className={`mono ${scoreClass(course.score)}`}>{fmtScore(course.score)}</td>
                                   </tr>
                                 ))}
                               </tbody>
@@ -1432,7 +1441,7 @@ function CourseCodeStats({ terms, letterOrder = FALLBACK_LETTERS, embedded = fal
   );
 }
 
-function CourseLevelStats({ rows, terms, letterOrder = FALLBACK_LETTERS, embedded = false, courseHref, semesterTitles = [], termLabel = "Semester" }) {
+function CourseLevelStats({ rows, terms, letterOrder = FALLBACK_LETTERS, embedded = false, courseHref, semesterTitles = [], termLabel = "Semester", includeTransfer = false }) {
   const creditTerms = useCreditTerms();
   const gpaBasis = useGpaBasis();
   const showScore = useShowScore();
@@ -1461,6 +1470,17 @@ function CourseLevelStats({ rows, terms, letterOrder = FALLBACK_LETTERS, embedde
     ...row,
     score: row.score == null ? levelScores.get(row.level) || 0 : row.score,
   }));
+  if (includeTransfer) {
+    for (const term of terms.filter((item) => item.included && item.season === "transfer")) {
+      for (const course of term.courses || []) {
+        const level = course.level_band || "other";
+        let row = displayRows.find((item) => item.level === level);
+        if (!row) { row = { level, courses: 0, credits: 0, score: 0, gpa: null }; displayRows.push(row); }
+        row.courses += 1;
+        row.credits += showCredits ? Number(course.credits) || 0 : 1;
+      }
+    }
+  }
 
   const coursesByLevel = useMemo(() => {
     const grouped = new Map();
@@ -1629,29 +1649,29 @@ function CourseLevelStats({ rows, terms, letterOrder = FALLBACK_LETTERS, embedde
                                 <th>Class</th>
                                 <th>Percent</th>
                                 {showCredits ? <th>{creditTerms.label}</th> : null}
-                                <th>Letter grade</th>
                                 <th>Score</th>
+                                <th>Letter grade</th>
                               </tr>
                             </thead>
                             <tbody>
                               {levelCourses.map((course) => (
                                 <tr key={`${row.level}-${course.id}`}>
                                   <td>
-                                    <Link to={courseHref?.(course) || `/courses/${course.id}`}>
+                                    {course.isTransfer ? course.code : <Link to={courseHref?.(course) || `/courses/${course.id}`}>
                                       {displayCodes.get(course.id) || course.display_code || course.code || "Class"}
-                                    </Link>
+                                    </Link>}
                                   </td>
-                                  <td className={`mono ${course.gp_override === -1 ? "letter-neutral" : dashboardCourseGradeClass(course)}`}>
+                                  <td className={`mono ${course.percent == null || course.gp_override === -1 ? "letter-neutral" : dashboardCourseGradeClass(course)}`}>
                                     {fmtPct(course.percent)}
                                   </td>
                                   {showCredits ? <td className="mono">{fmtUnitValue(course.credits)}</td> : null}
+                                  <td className={`mono ${scoreClass(course.score)}`}>{fmtScore(course.score)}</td>
                                   <td>
                                     <span className="course-letter-display">
-                                      <span className={`letter ${dashboardCourseGradeClass(course)}`}>{course.letter || "—"}</span>
+                                      <span className={`letter ${course.isTransfer ? "letter-neutral" : dashboardCourseGradeClass(course)}`}>{course.letter || "—"}</span>
                                       {course.gp_override != null || course.pass_fail_override != null ? <span className="grade-override-marker" aria-label="Grade overridden">*</span> : null}
                                     </span>
                                   </td>
-                                  <td className={`mono ${scoreClass(course.score)}`}>{fmtScore(course.score)}</td>
                                 </tr>
                               ))}
                             </tbody>
@@ -1706,7 +1726,10 @@ function ClassLabelStats({ terms, classLabels = [], courseLabels = {}, letterOrd
     }
     for (const term of terms || []) {
       if (!term.included) continue;
-      for (const course of term.courses || []) {
+      const labelCourses = term.season === "transfer"
+        ? (term.transfer_credits || []).map((entry) => ({ id: `transfer:${entry.id}`, code: entry.name, credits: entry.credits, letter: "TR", isTransfer: true, quality_points: null, score: null }))
+        : (term.courses || []);
+      for (const course of labelCourses) {
         for (const labelId of courseLabels?.[String(course.id)] || []) {
           const label = definitions.get(String(labelId));
           if (!label) continue;
@@ -1727,7 +1750,7 @@ function ClassLabelStats({ terms, classLabels = [], courseLabels = {}, letterOrd
             latestOrder: -1,
             finalOrder: -1,
           };
-          const order = (highSchoolMode ? semesterSortValue(term) : semesterSortValue(term, semesterTitles)) + Number(course.id || 0) / 1000000;
+          const order = (highSchoolMode ? semesterSortValue(term) : semesterSortValue(term, semesterTitles)) + (Number(course.id) || 0) / 1000000;
           current.occurrenceCount += 1;
           if (order >= current.latestOrder) {
             current.latestCourse = course;
@@ -1755,7 +1778,7 @@ function ClassLabelStats({ terms, classLabels = [], courseLabels = {}, letterOrd
           period: classRow.period,
           credits: useCredits && highSchoolMode ? units : (useCredits ? Number(course?.credits) || 0 : 1),
           units,
-          score: highSchoolMode && baseQualityPoints != null
+          score: course.isTransfer ? null : highSchoolMode && baseQualityPoints != null
             ? termScore(baseQualityPoints, units, targetGp)
             : Number(course?.score) || 0,
         };
@@ -1891,17 +1914,17 @@ function ClassLabelStats({ terms, classLabels = [], courseLabels = {}, letterOrd
                           ) : null}
                           <table className="level-course-table">
                             <thead>
-                              <tr><th>Class</th>{highSchoolMode ? <th>Period</th> : null}<th>Percent</th>{showCredits ? <th>{highSchoolMode ? "Units" : creditTerms.label}</th> : null}<th>Letter grade</th>{showScore ? <th>Score</th> : null}</tr>
+                              <tr><th>Class</th>{highSchoolMode ? <th>Period</th> : null}<th>Percent</th>{showCredits ? <th>{highSchoolMode ? "Units" : creditTerms.label}</th> : null}{showScore ? <th>Score</th> : null}<th>Letter grade</th></tr>
                             </thead>
                             <tbody>
                               {row.items.map((course) => (
                                 <tr key={`${row.id}-${course.id}`}>
-                                  <td><Link to={courseHref?.(course) || `/courses/${course.id}`}>{displayCodes.get(course.id) || course.display_code || course.code || "Class"}</Link></td>
+                                  <td>{course.isTransfer ? course.code : <Link to={courseHref?.(course) || `/courses/${course.id}`}>{displayCodes.get(course.id) || course.display_code || course.code || "Class"}</Link>}</td>
                                   {highSchoolMode ? <td>{course.period}</td> : null}
-                                  <td className={`mono ${course.gp_override === -1 ? "letter-neutral" : dashboardCourseGradeClass(course)}`}>{fmtPct(course.percent)}</td>
+                                  <td className={`mono ${course.percent == null || course.gp_override === -1 ? "letter-neutral" : dashboardCourseGradeClass(course)}`}>{fmtPct(course.percent)}</td>
                                   {showCredits ? <td className="mono">{fmtUnitValue(highSchoolMode ? course.units : course.credits)}</td> : null}
-                                  <td><span className={`letter ${dashboardCourseGradeClass(course)}`}>{course.letter || "—"}</span></td>
                                   {showScore ? <td className={`mono ${scoreClass(course.score)}`}>{fmtScore(course.score)}</td> : null}
+                                  <td><span className={`letter ${course.isTransfer ? "letter-neutral" : dashboardCourseGradeClass(course)}`}>{course.letter || "—"}</span></td>
                                 </tr>
                               ))}
                             </tbody>
@@ -2010,7 +2033,7 @@ function FumblesPanel({ data, showScore, weightedGpa = false, fumbleCourse, setF
   return (
     <div className="panel fumbles-panel" style={{ marginTop: 16 }}>
       <h2>Fumbles</h2>
-      <p className="muted">What if a class had been a higher letter.</p>
+      <p className="muted">What if a class had been a higher letter?</p>
       <div className="row fumble-entry-row" style={{ marginBottom: 10 }}>
         <FumbleCourseSelect
           terms={data.terms}
@@ -2374,7 +2397,7 @@ function WeightingStats({ terms, overallClasses = [], weightTags = [], letterOrd
   );
 }
 
-export default function GpaDashboard({ onChange, classLabels = [], courseLabels = {}, semesterIds = null, termNames = {}, periodNames = {}, periodOrder = [], gradebookId = "default", semesterTitles = [], highSchoolMode = false, highSchoolTerms = [], highSchoolTermsByPeriod = {}, classType = "alphanumeric", weightedGpa = false, termLabel = "Period", termLabelId, minCreditsValue = "1", onMinCreditsChange, colorAssignmentGrades = true, primaryColor = "#c084fc", tertiaryColor = "#8bb4e8" }) {
+export default function GpaDashboard({ onChange, classLabels = [], courseLabels = {}, semesterIds = null, termNames = {}, periodNames = {}, periodOrder = [], gradebookId = "default", semesterTitles = [], highSchoolMode = false, highSchoolTerms = [], highSchoolTermsByPeriod = {}, classType = "alphanumeric", weightedGpa = false, termLabel = "Period", termLabelId, minCreditsValue = "1", onMinCreditsChange, colorAssignmentGrades = true, primaryColor = "#c084fc", tertiaryColor = "#8bb4e8", transferDashboard = {} }) {
   const creditTerms = useCreditTerms();
   const classBasis = useGpaBasis() === "classes";
   const showScore = useShowScore();
@@ -2431,6 +2454,7 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
   );
   const displayCodes = useMemo(() => buildCourseDisplayCodes(orderedTerms, null, semesterTitles), [orderedTerms, semesterTitles]);
   const displayTermName = (term) => {
+    if (term.season === "transfer") return "Transfer";
     const configuredName = String(termNames[String(term.id)] || "").trim();
     const rawName = String(term.name || "").trim();
     if (!highSchoolMode) {
@@ -2471,7 +2495,7 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
     if (!highSchoolMode) {
       return orderedTerms.map((term) => ({
         ...term,
-        name: termNames[String(term.id)]
+        name: term.season === "transfer" ? "Transfer" : termNames[String(term.id)]
           ? `${term.year} ${termNames[String(term.id)]}`
           : term.name,
         terms: [term],
@@ -2679,7 +2703,7 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
       courses: group.courses,
       isAcademicPeriod: true,
     }))
-    : orderedTerms.map((term) => ({ ...term, name: displayTermName(term) }));
+    : orderedTerms.filter((term) => term.season !== "transfer").map((term) => ({ ...term, name: displayTermName(term) }));
   useEffect(() => {
     setMinCredits(String(minCreditsValue || "1"));
   }, [minCreditsValue]);
@@ -2777,7 +2801,7 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
   const flatCourses = useMemo(() => {
     if (!data) return [];
     const rows = orderedTerms.flatMap((t) =>
-      t.courses.map((c) => ({
+      (t.season === "transfer" && transferDashboard.sortByClass === true ? (t.transfer_credits || []).map(transferSummaryCourse) : t.courses).map((c) => ({
         ...c,
         semester: displayCoursePeriod(t),
         periodKey: displayCoursePeriod(t),
@@ -2875,7 +2899,7 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
       const cmp = av > bv ? 1 : -1;
       return desc ? -cmp : cmp;
     });
-  }, [data, highSchoolMode, highSchoolTerms, highSchoolTermsByPeriod, orderedTerms, periodNames, semesterTitles, sort, desc, termNames]);
+  }, [data, highSchoolMode, highSchoolTerms, highSchoolTermsByPeriod, orderedTerms, periodNames, semesterTitles, sort, desc, termNames, transferDashboard.sortByClass]);
 
   const highSchoolUnitBreakdown = useMemo(() => {
     if (!highSchoolMode) return [];
@@ -2913,6 +2937,10 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
     return {
       forCredit: summarize(courses.filter((course) => course.credit_mode !== "pass_fail")),
       passFail: summarize(courses.filter((course) => course.credit_mode === "pass_fail")),
+      transferred: {
+        classes: orderedTerms.filter((term) => term.included && term.season === "transfer").reduce((sum, term) => sum + (term.transfer_credits || []).length, 0),
+        credits: Number(data?.transferred_credits) || 0,
+      },
       passed: summarize(passed),
       failed: summarize(failed),
     };
@@ -2930,7 +2958,7 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
     if (sort === next) setDesc((d) => !d);
     else {
       setSort(next);
-      setDesc(next !== "code" && next !== "semester");
+      setDesc(next !== "code");
     }
   }
 
@@ -2999,7 +3027,6 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
 
   function expandAllTerms() {
     setOpenTerms(Object.fromEntries(orderedTerms.map((t) => [t.id, true])));
-    setSemestersSectionOpen(true);
   }
 
   function collapseAllTerms() {
@@ -3012,14 +3039,13 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
         <div>
           <h1>GPA Dashboard</h1>
         </div>
-        <div className="row">
+        <div className="row gpa-dashboard-controls">
           {showScore ? (
             <>
-              <label className="muted">
-                Target
+              <label className="muted gpa-dashboard-control">
+                Target GPA
                 <select
                   className={`select letter-select ${letterClass(data.target_letter)}`}
-                  style={{ display: "block", marginTop: 4 }}
                   value={data.target_letter}
                   onChange={async (e) => apply(await api.patchSettings({ target_letter: e.target.value }))}
                 >
@@ -3030,15 +3056,15 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
                   ))}
                 </select>
               </label>
-              <label className="muted">
-                {pluralizeTermLabel(termLabel)} remaining
+              <label className="muted gpa-dashboard-control">
+                {pluralizeTermLabel(termLabel)} Left
                 <input
                   key={gradebookId}
                   className="input"
                   type="number"
                   min="1"
                   step="1"
-                  style={{ display: "block", marginTop: 4, width: 90 }}
+                  style={{ width: 90 }}
                   value={remainingDraft}
                   onFocus={() => { remainingEditing.current = true; }}
                   onChange={(e) => {
@@ -3110,7 +3136,8 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
                   {creditBreakdown ? (
                     <>
                       <span>For-credit classes: {creditBreakdown.forCredit.classes} · {fmtUnitValue(creditBreakdown.forCredit.credits)} {creditTerms.plural}</span>
-                      <span>Pass/fail classes: {creditBreakdown.passFail.classes} · {fmtUnitValue(creditBreakdown.passFail.credits)} {creditTerms.plural}</span>
+                      <span>Non-Credit classes: {creditBreakdown.passFail.classes} · {fmtUnitValue(creditBreakdown.passFail.credits)} {creditTerms.plural}</span>
+                      <span>Transfer classes: {creditBreakdown.transferred.classes} · {fmtUnitValue(creditBreakdown.transferred.credits)} {creditTerms.plural}</span>
                       <span>Passed classes: {creditBreakdown.passed.classes} · {fmtUnitValue(creditBreakdown.passed.credits)} {creditTerms.plural}</span>
                       <span>Failed classes: {creditBreakdown.failed.classes} · {fmtUnitValue(creditBreakdown.failed.credits)} {creditTerms.plural}</span>
                     </>
@@ -3128,7 +3155,7 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
                 : "How far your classes sit above or below your target letter (A = 4.000). Each class adds about (Grade Point − Target GPA) × credits × 3. Positive means your GPA is greater than target, and negative means your GPA is less than target. For example, if you have a target GPA of 4.0 and a score of +20, you can get 20 credits of A− (−20 score) and still have a 4.0."} />
             </div>
             <div className={`value ${scoreClass(overallScore)}`}>
-              <AnimatedValue value={hasClasses ? overallScore : null} format={fmtAnimatedScore} />
+              <AnimatedValue value={hasClasses ? overallScore : null} format={fmtScore} animationFormat={fmtAnimatedHundredth} />
             </div>
           </div>
         ) : null}
@@ -3174,7 +3201,7 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
             </div>
           </div>
           <div className="term-accordion-body" style={{ paddingTop: 12 }}>
-              {periodGroups.map((term) => {
+              {periodGroups.filter((term) => term.season !== "transfer").map((term) => {
                 const open = !!openTerms[term.id];
                 const termUnitValue = highSchoolMode || classBasis
                   ? (highSchoolMode ? term.overall_class_count : term.courses.length)
@@ -3201,10 +3228,9 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
                           {term.name}
                         </h2>
                         <p className={`term-accordion-meta ${term.included ? "" : "term-accordion-meta-excluded"}`}>
-                          GPA {fmtGpa(term.term_gpa)}
-                          {weightedGpa ? <> · WGPA {fmtGpa(term.term_wgpa)}</> : null}
-                          {" "}· {highSchoolMode || classBasis ? termUnitValue : fmtUnitValue(termUnitValue)} {termUnitLabel}
-                          {showScore ? (
+                          {term.season !== "transfer" ? <>GPA {fmtGpa(term.term_gpa)}{weightedGpa ? <> · WGPA {fmtGpa(term.term_wgpa)}</> : null}{" · "}</> : null}
+                          {term.season === "transfer" ? fmtUnitValue(term.term_credits) : highSchoolMode || classBasis ? termUnitValue : fmtUnitValue(termUnitValue)} {term.season === "transfer" ? "credits" : termUnitLabel}
+                          {showScore && term.season !== "transfer" ? (
                             <>
                               {" "}
                               · score{" "}
@@ -3233,7 +3259,7 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
                     </div>
                     {open ? (
                       <div className="term-accordion-body">
-                        <CourseTable courses={term.courses} displayCodes={displayCodes} weightedGpa={weightedGpa} weightTags={data.gpa_weight_tags} highSchoolMode={highSchoolMode} courseHref={courseHref} />
+                        {term.season === "transfer" ? <table><thead><tr><th>Class</th><th>Credits</th><th>Note</th></tr></thead><tbody>{(term.transfer_credits || []).map((item) => <tr key={item.id}><td>{item.name}</td><td>{item.credits}</td><td>{item.note}</td></tr>)}</tbody></table> : <CourseTable courses={term.courses} displayCodes={displayCodes} weightedGpa={weightedGpa} weightTags={data.gpa_weight_tags} highSchoolMode={highSchoolMode} courseHref={courseHref} />}
                       </div>
                     ) : null}
                   </section>
@@ -3315,7 +3341,7 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
         ) : summaryView === "codes" ? (
           <div>
             <CourseCodeStats
-              terms={orderedTerms}
+              terms={termsForTransferSummary(orderedTerms, transferDashboard.courseCodes === true)}
               letterOrder={letters}
               embedded
               minCredits={minCredits}
@@ -3325,7 +3351,7 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
               courseHref={courseHref}
             />
             <label className="muted dashboard-min-credits dashboard-min-credits-bottom">
-              Min {creditTerms.plural}
+              Minimum {creditTerms.plural}
               <input
                 className="input"
                 type="number"
@@ -3334,13 +3360,13 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
                 value={minCredits}
                 onChange={(e) => updateMinCredits(e.target.value)}
               />
-              <Tooltip text="Only include in the table course codes that have at least this many credits of." />
+              <Tooltip text={`Minimum ${creditTerms.plural} a code category must have to appear in the list.`} />
             </label>
           </div>
         ) : summaryView === "weighting" ? (
           <WeightingStats terms={orderedTerms} overallClasses={data.overall_classes} weightTags={data.gpa_weight_tags} letterOrder={letters} termNames={termNames} periodNames={periodNames} termLabel={termLabel} highSchoolMode={highSchoolMode} highSchoolTerms={highSchoolTerms} highSchoolTermsByPeriod={highSchoolTermsByPeriod} semesterTitles={semesterTitles} embedded courseHref={courseHref} />
         ) : summaryView === "levels" ? (
-          <CourseLevelStats rows={data.level_stats} terms={orderedTerms} letterOrder={letters} semesterTitles={semesterTitles} termLabel={termLabel} embedded courseHref={courseHref} />
+          <CourseLevelStats rows={data.level_stats} terms={termsForTransferSummary(orderedTerms, transferDashboard.courseLevels === true)} includeTransfer={transferDashboard.courseLevels === true} letterOrder={letters} semesterTitles={semesterTitles} termLabel={termLabel} embedded courseHref={courseHref} />
         ) : (
           <ClassLabelStats terms={orderedTerms} classLabels={classLabels} courseLabels={courseLabels} letterOrder={letters} highSchoolMode={highSchoolMode} periodNames={periodNames} highSchoolTerms={highSchoolTerms} highSchoolTermsByPeriod={highSchoolTermsByPeriod} semesterTitles={semesterTitles} termLabel={termLabel} targetGp={data.target_gp} embedded courseHref={courseHref} />
         )}
@@ -3348,7 +3374,7 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
 
       <div className="gpa-planning-panels">
               <FumblesPanel
-                data={{ ...data, terms: orderedTerms }}
+                data={{ ...data, terms: orderedTerms.filter((term) => term.season !== "transfer") }}
           showScore={showScore}
           weightedGpa={weightedGpa}
           fumbleCourse={fumbleCourse}
@@ -3589,13 +3615,13 @@ function CourseTable({ courses, showSemester = false, sort = null, desc = false,
           <tr key={c.id}>
             {showSemester ? <td className="muted">{c.semester}</td> : null}
             <td>
-              <Link to={courseHref?.(c) || `/courses/${c.id}`}>{displayCodes.get(c.id) || c.display_code || c.displayCode || c.code}</Link>
+              {c.isTransfer ? c.code : <Link to={courseHref?.(c) || `/courses/${c.id}`}>{displayCodes.get(c.id) || c.display_code || c.displayCode || c.code}</Link>}
             </td>
             {showCredits ? <td className="mono">{c.gp_override === -1 ? "—" : fmtUnitValue(highSchoolMode ? c.period_units ?? c.gpa_units ?? 0 : c.credits)}</td> : null}
-            <td className={`mono ${c.gp_override === -1 ? "letter-neutral" : dashboardCourseGradeClass(c)}`}>{fmtPct(c.percent)}</td>
+            <td className={`mono ${c.percent == null || c.gp_override === -1 ? "letter-neutral" : dashboardCourseGradeClass(c)}`}>{fmtPct(c.percent)}</td>
             <td className="course-letter-cell">
               <span className="course-letter-display">
-                <span className={`letter ${c.gp_override === -1 ? "letter-neutral" : dashboardCourseGradeClass(c)}`}>
+                <span className={`letter ${c.isTransfer || c.gp_override === -1 ? "letter-neutral" : dashboardCourseGradeClass(c)}`}>
                   {c.letter || "—"}
                 </span>
                 {c.gp_override != null || c.pass_fail_override != null ? <span className="grade-override-marker" aria-label="Grade overridden">*</span> : null}

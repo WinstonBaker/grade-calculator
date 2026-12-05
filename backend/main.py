@@ -42,7 +42,7 @@ from backend.engine import (
     resolve_category_policy,
     scale_as_dicts,
 )
-from backend.models import AcademicYear, Assignment, Category, Course, Fumble, GradeSnapshot, Semester, Settings
+from backend.models import AcademicYear, Assignment, Category, Course, Fumble, GradeSnapshot, Semester, Settings, TransferCredit
 from backend.schemas import (
     AssignmentCreate,
     AssignmentUpdate,
@@ -61,6 +61,7 @@ from backend.schemas import (
     ScaleUpdate,
     SemesterCreate,
     SemesterUpdate,
+    TransferCreditInput,
     SettingsUpdate,
     SnapshotDelete,
     SnapshotUpdate,
@@ -691,6 +692,12 @@ def delete_academic_year(academic_year_id: int, db: Session = Depends(get_db)):
 @app.post("/api/semesters")
 def create_semester(body: SemesterCreate, db: Session = Depends(get_db)):
     season = body.season.strip().lower()
+    if season == "transfer":
+        if db.query(Semester).filter_by(gradebook_id=active_gradebook_id(), season="transfer").first():
+            raise HTTPException(409, "A Transfer semester already exists")
+        body.year = None
+    elif body.year is None or body.year <= 0:
+        raise HTTPException(422, "Year must be a positive whole number")
     if season in {"settings", "overall"}:
         raise HTTPException(409, "Term names can not be Settings or Overall")
     dup = db.query(Semester).filter(
@@ -722,9 +729,48 @@ def create_semester(body: SemesterCreate, db: Session = Depends(get_db)):
     return serialize_semester(sem, _target(db), settings.gpa_cap, settings.fail_pass_fail_affects_gpa, settings.gradebook_type, gpa_weight_tags(settings), settings.gpa_basis or "credits", score_units.get(sem.id))
 
 
+@app.post("/api/semesters/{semester_id}/transfer-credits")
+def create_transfer_credit(semester_id: int, body: TransferCreditInput, db: Session = Depends(get_db)):
+    sem = _semester_or_404(db, semester_id)
+    if sem.season != "transfer":
+        raise HTTPException(400, "Transfer credits require a Transfer semester")
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(422, "Enter a class name")
+    item = TransferCredit(semester_id=sem.id, name=name, credits=body.credits, note=body.note.strip())
+    db.add(item)
+    db.commit()
+    return {"id": item.id, "name": item.name, "credits": item.credits, "note": item.note}
+
+
+@app.delete("/api/semesters/{semester_id}/transfer-credits/{credit_id}", status_code=204)
+def delete_transfer_credit(semester_id: int, credit_id: int, db: Session = Depends(get_db)):
+    sem = _semester_or_404(db, semester_id)
+    item = db.query(TransferCredit).filter_by(id=credit_id, semester_id=sem.id).first()
+    if sem.season != "transfer" or item is None:
+        raise HTTPException(404, "Transfer credit not found")
+    db.delete(item)
+    db.commit()
+
+
+@app.put("/api/semesters/{semester_id}/transfer-credits/{credit_id}")
+def update_transfer_credit(semester_id: int, credit_id: int, body: TransferCreditInput, db: Session = Depends(get_db)):
+    sem = _semester_or_404(db, semester_id)
+    item = db.query(TransferCredit).filter_by(id=credit_id, semester_id=sem.id).first()
+    if sem.season != "transfer" or item is None:
+        raise HTTPException(404, "Transfer credit not found")
+    if not body.name.strip():
+        raise HTTPException(422, "Enter a class name")
+    item.name, item.credits, item.note = body.name.strip(), body.credits, body.note.strip()
+    db.commit()
+    return {"id": item.id, "name": item.name, "credits": item.credits, "note": item.note}
+
+
 @app.patch("/api/semesters/{semester_id}")
 def update_semester(semester_id: int, body: SemesterUpdate, db: Session = Depends(get_db)):
     sem = _semester_or_404(db, semester_id)
+    if (sem.season == "transfer" and (body.year is not None or body.season is not None)) or (body.season and body.season.strip().lower() == "transfer"):
+        raise HTTPException(400, "Transfer semesters cannot be renamed")
     if body.year is not None:
         sem.year = body.year
     if body.season is not None:
@@ -866,7 +912,8 @@ def list_courses(
 
 @app.post("/api/courses")
 def create_course(body: CourseCreate, db: Session = Depends(get_db)):
-    _semester_or_404(db, body.semester_id)
+    if _semester_or_404(db, body.semester_id).season == "transfer":
+        raise HTTPException(400, "Transfer entries cannot have class pages")
     settings = _settings(db)
     if body.credit_mode not in CREDIT_MODES:
         raise HTTPException(400, "credit_mode must be for_credit or pass_fail")
@@ -923,6 +970,8 @@ def update_course(course_id: int, body: CourseUpdate, db: Session = Depends(get_
         )
     if body.semester_id is not None:
         target_semester = _semester_or_404(db, body.semester_id)
+        if target_semester.season == "transfer":
+            raise HTTPException(400, "Classes cannot be moved to the Transfer semester")
         if target_semester.gradebook_id != course.semester.gradebook_id:
             raise HTTPException(400, "A class can not be moved between gradebooks")
         course.semester_id = body.semester_id

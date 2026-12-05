@@ -1793,6 +1793,8 @@ def cap_gpa(gpa: float | None, gpa_cap: float | None) -> float | None:
 
 
 def semester_name(sem: Semester, gradebook_type: str = "college") -> str:
+    if sem.season == "transfer":
+        return "Transfer"
     label = SEASON_LABELS.get(sem.season, sem.season.title())
     if (gradebook_type or "college").strip().lower() == "high_school":
         return label
@@ -1826,6 +1828,8 @@ def serialize_semester(
     gpa_basis: str = "credits",
     score_units: float | None = None,
 ) -> dict:
+    transfer_entries = [{"id": item.id, "name": item.name, "credits": item.credits, "note": item.note} for item in sem.transfer_credits] if sem.season == "transfer" else []
+    transfer_total = sum(item["credits"] for item in transfer_entries)
     courses = [
         serialize_course(c, target_gp, fail_pass_fail_affects_gpa, gradebook_type, weight_tags, score_units)
         for c in sorted(sem.courses, key=lambda c: (str(c.code or "").strip().casefold(), c.id))
@@ -1915,8 +1919,9 @@ def serialize_semester(
         "progression_locked": bool(sem.progression_locked),
         "term_gpa": gpa,
         "term_wgpa": wgpa,
-        "term_credits": total_credits,
-        "term_passed_credits": passed_credits,
+        "term_credits": total_credits + transfer_total,
+        "term_passed_credits": passed_credits + transfer_total,
+        "transfer_credits": transfer_entries,
         "term_unpassed_credits": unpassed_credits,
         "term_attempted_for_credit_credits": attempted_for_credit_credits,
         "term_attempted_pass_fail_credits": attempted_pass_fail_credits,
@@ -1934,7 +1939,7 @@ def serialize_semester(
 def sort_semesters(semesters: list[Semester]) -> list[Semester]:
     return sorted(
         semesters,
-        key=lambda s: (s.year, SEASON_ORDER.get(s.season, 0)),
+        key=lambda s: (s.year if s.year is not None else -1, SEASON_ORDER.get(s.season, 0)),
         reverse=True,
     )
 
@@ -2680,6 +2685,7 @@ def build_gpa(db: Session, semester_ids: set[int] | None = None) -> dict:
         "weighted_overall_gpa": weighted_overall,
         "overall_score": overall_score,
         "total_credits": total_credits,
+        "transferred_credits": sum(t.get("term_credits", 0) for t in included_terms if t.get("season") == "transfer"),
         "gpa_credits": gpa_credits,
         "affects_gpa_credits": sum(t.get("term_affects_gpa_credits", t.get("term_gpa_credits", 0)) for t in included_terms),
         "credit_only_credits": sum(t.get("term_credit_only_credits", 0) for t in included_terms),
@@ -3386,13 +3392,13 @@ def latest_grade_snapshot_at(db: Session) -> datetime | None:
 
 
 def _semester_sort_key(sem: Semester) -> tuple:
-    return (sem.year, SEASON_ORDER.get(sem.season, 0), sem.id)
+    return (sem.year if sem.year is not None else -1, SEASON_ORDER.get(sem.season, 0), sem.id)
 
 
 def lock_older_unlocked_semesters(db: Session, new_sem: Semester) -> None:
     new_key = _semester_sort_key(new_sem)
     for other in gradebook_semesters(db):
-        if other.id == new_sem.id or other.progression_locked:
+        if other.id == new_sem.id or other.progression_locked or other.season == "transfer":
             continue
         if _semester_sort_key(other) < new_key:
             other.progression_locked = True

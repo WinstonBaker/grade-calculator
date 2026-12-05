@@ -32,6 +32,7 @@ export function semesterSortValue(semester, semesterTitles) {
 
 export function sortSemesters(semesters = [], semesterTitles, descending = true) {
   return [...(semesters || [])].sort((a, b) => {
+    if ((a?.season === "transfer") !== (b?.season === "transfer")) return a?.season === "transfer" ? 1 : -1;
     const value = semesterSortValue(a, semesterTitles) - semesterSortValue(b, semesterTitles);
     if (value) return descending ? -value : value;
     const idValue = (Number(a?.id) || 0) - (Number(b?.id) || 0);

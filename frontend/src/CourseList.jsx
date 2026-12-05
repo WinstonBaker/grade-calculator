@@ -138,7 +138,7 @@ function SpeculationChanges({ courses, savedCourses, scenarios, gradebookId, col
         const delta = course.score == null || original.score == null ? null : Number(course.score) - Number(original.score);
         return <section className="speculation-changes-group" key={course.id}>
           <div className="speculation-changes-course"><Link to={`/courses/${course.id}?gradebook=${encodeURIComponent(gradebookId)}`}>{course.display_code || course.code}</Link><span className={courseGradeClass(original)}>{grade(original)}</span><span aria-hidden="true">→</span><span className={courseGradeClass(course)}>{grade(course, true)}</span><span className={scoreClass(delta)}>{fmtScore(delta)}</span></div>
-          {Object.prototype.hasOwnProperty.call(scenario, "override") ? <div className="speculation-changes-assignment"><span>Grade override</span><span className={colorAssignmentGrades ? letterClass(original.letter) : ""}>{overrideGrade(original)}</span><span aria-hidden="true">→</span><span className={colorAssignmentGrades ? letterClass(course.letter) : ""}>{overrideGrade(course)}</span><span></span></div> : null}
+          {Object.prototype.hasOwnProperty.call(scenario, "override") && !scenario.overrideUnchanged ? <div className="speculation-changes-assignment"><span>Grade override</span><span className={colorAssignmentGrades ? letterClass(original.letter) : ""}>{overrideGrade(original)}</span><span aria-hidden="true">→</span><span className={colorAssignmentGrades ? letterClass(course.letter) : ""}>{overrideGrade(course)}</span><span></span></div> : null}
           {(scenario.projection?.changes || []).map((change, index, changes) => <div className="speculation-changes-assignment" key={`${change.name}-${index}`}><Link to={`/courses/${course.id}?gradebook=${encodeURIComponent(gradebookId)}#assignment-${change.assignmentId}`}>{change.category ? <><span className="speculation-category-name">{changes[index - 1]?.category === change.category ? "" : change.category}</span><span className="speculation-assignment-name">/ {change.assignment}</span></> : change.name}</Link><span className={`${assignmentTone(change.oldPercent)} ${change.oldScore === "—" ? "speculation-empty-score" : ""}`}>{assignmentScore(change.oldScore, change.oldPercent, change.pointsBased)}</span><span aria-hidden="true">→</span><span className={`${assignmentTone(change.newPercent)} ${change.newScore === "—" ? "speculation-empty-score" : ""}`}>{assignmentScore(change.newScore, change.newPercent, change.pointsBased)}</span><span></span></div>)}
         </section>;
       })}
@@ -146,7 +146,112 @@ function SpeculationChanges({ courses, savedCourses, scenarios, gradebookId, col
   </div>;
 }
 
-export default function CourseList({ semesters, academicPeriods = [], onChange, flags = [], classLabels = [], courseLabels = {}, onAppearanceChange, onAcademicPeriodDelete, classType = "alphanumeric", gradebookType = "college", semesterTitles = [], highSchoolTerms: configuredHighSchoolTerms, highSchoolTermWeights = {}, highSchoolOverallRoundingByPeriod = {}, weightedGpa = false, termLabel = "Semester", termNames = {}, academicYearKey, academicPeriodName, onAcademicPeriodChange, onSemesterCreated, dataLoaded = true, gradebookId = null, colorAssignmentGrades = true, primaryColor, speculationMode = false, speculationCourses = {}, onSpeculationOverride, targetGp = 4 }) {
+function TransferCreditRow({ item, semesterId, onChange, onError, onRemove, classLabels, courseLabels, onAppearanceChange }) {
+  const [draft, setDraft] = useState(item);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuPosition, setMenuPosition] = useState({});
+  const [notePosition, setNotePosition] = useState(null);
+  const menuRef = useRef(null);
+  const buttonRef = useRef(null);
+  useEffect(() => {
+    if (!menuOpen) return undefined;
+    const close = (event) => { if (!menuRef.current?.contains(event.target) && !buttonRef.current?.contains(event.target)) setMenuOpen(false); };
+    const escape = (event) => { if (event.key === "Escape") setMenuOpen(false); };
+    document.addEventListener("mousedown", close);
+    document.addEventListener("keydown", escape);
+    return () => { document.removeEventListener("mousedown", close); document.removeEventListener("keydown", escape); };
+  }, [menuOpen]);
+  useEffect(() => setDraft(item), [item]);
+  async function save() {
+    if (!draft.name.trim() || !Number.isFinite(Number(draft.credits)) || Number(draft.credits) <= 0) {
+      setDraft(item); onError("Enter a class name and a positive number of credits."); return;
+    }
+    if (draft.name === item.name && Number(draft.credits) === item.credits && draft.note === item.note) return;
+    try { await api.updateTransferCredit(semesterId, item.id, { ...draft, credits: Number(draft.credits) }); onError(""); await onChange(); }
+    catch (err) { setDraft(item); onError(err.message); }
+  }
+  return <tr><td><input className="transfer-row-input" aria-label="Class name" value={draft.name} onChange={(event) => setDraft({ ...draft, name: event.target.value })} onBlur={save} /></td>
+    <td className="mono"><input className="transfer-row-input mono" aria-label="Credits" type="number" min="0" step="any" value={draft.credits} onChange={(event) => setDraft({ ...draft, credits: event.target.value })} onBlur={save} /></td>
+    <td className="transfer-note-cell" onMouseEnter={(event) => { if (draft.note && !event.currentTarget.contains(document.activeElement)) { const rect = event.currentTarget.getBoundingClientRect(); setNotePosition({ top: rect.top, left: rect.left, width: rect.width }); } }} onMouseLeave={() => setNotePosition(null)}>
+      <input className="transfer-row-input transfer-note-input" aria-label="Note" value={draft.note} onFocus={() => setNotePosition(null)} onChange={(event) => setDraft({ ...draft, note: event.target.value })} onBlur={save} />
+      {notePosition && draft.note ? createPortal(<div className="transfer-note-popover" role="tooltip" style={notePosition}>{draft.note}</div>, document.body) : null}
+    </td>
+    <td className="transfer-row-actions"><button ref={buttonRef} className="btn small kebab-btn" type="button" aria-label={`Options for ${item.name}`} aria-expanded={menuOpen} onClick={(event) => { const rect = event.currentTarget.getBoundingClientRect(); setMenuPosition({ top: Math.min(rect.bottom + 4, window.innerHeight - 110), left: Math.max(8, rect.right - 190) }); setMenuOpen(!menuOpen); }}>⋮</button>{menuOpen ? createPortal(<div ref={menuRef} className="kebab-menu" role="menu" style={menuPosition}>{classLabels.length ? <ClassLabelPicker course={{ code: item.name }} classLabels={classLabels} selectedLabels={courseLabels?.[`transfer:${item.id}`] || []} onLabelsChange={(labelIds) => onAppearanceChange?.((appearance) => ({ ...appearance, courseLabels: { ...(appearance.courseLabels || {}), [`transfer:${item.id}`]: labelIds } }))} /> : null}<button className="kebab-item danger" role="menuitem" type="button" onClick={() => { setMenuOpen(false); onRemove(item.id); }}>Remove from term</button></div>, document.body) : null}</td></tr>;
+}
+
+function TransferSemester({ semester, onChange, classType, classLabels, courseLabels, onAppearanceChange, transferDashboard = {} }) {
+  const navigate = useNavigate();
+  const { push, warning } = useToasts();
+  const creditTerms = useCreditTerms();
+  const [name, setName] = useState("");
+  const [department, setDepartment] = useState("");
+  const [courseNumber, setCourseNumber] = useState("");
+  const [credits, setCredits] = useState("");
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [validation, setValidation] = useState({ fields: [], attempt: 0 });
+  const validCredits = credits.trim().length > 0 && Number.isFinite(Number(credits)) && Number(credits) > 0;
+  const canAdd = (classType === "named" ? Boolean(name.trim()) : Boolean(department.trim() && courseNumber.trim())) && validCredits;
+  const [sort, setSort] = useState("name");
+  const [descending, setDescending] = useState(false);
+  const items = [...(semester.transfer_credits || [])].sort((a, b) => {
+    const result = sort === "credits" ? a.credits - b.credits : String(a[sort] || "").localeCompare(String(b[sort] || ""));
+    return descending ? -result : result;
+  });
+  function sortBy(column) { if (sort === column) setDescending(!descending); else { setSort(column); setDescending(false); } }
+  async function add(event) {
+    event.preventDefault();
+    if (!canAdd) {
+      const fields = classType === "named" ? [!name.trim() && "name", !validCredits && "credits"] : [!department.trim() && "department", !courseNumber.trim() && "number", !validCredits && "credits"];
+      setValidation((previous) => ({ fields: fields.filter(Boolean), attempt: previous.attempt + 1 }));
+      setError(classType === "named" ? "Enter a course name and a positive number of credits." : "Enter a course, code, and a positive number of credits.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const className = classType === "named" ? name.trim() : `${department.trim()} ${courseNumber.trim()}`.toUpperCase();
+      await api.addTransferCredit(semester.id, { name: className, credits: Number(credits), note: note.trim() });
+      setName(""); setDepartment(""); setCourseNumber(""); setCredits(""); setNote(""); setError(""); setValidation({ fields: [], attempt: 0 });
+      await onChange();
+    } catch (err) { setError(`Could not add class: ${err.message}`); } finally { setBusy(false); }
+  }
+  async function remove(id) {
+    try {
+      await api.deleteTransferCredit(semester.id, id);
+      onAppearanceChange?.((appearance) => {
+        const labels = { ...(appearance.courseLabels || {}) };
+        delete labels[`transfer:${id}`];
+        return { ...appearance, courseLabels: labels };
+      });
+      await onChange();
+    }
+    catch (err) { setError(err.message); }
+  }
+  return <>
+    <div className="topbar semester-topbar"><h1>Transfer</h1><div className="row topbar-actions"><button className="btn danger" type="button" onClick={() => push({ id: `delete-semester-${semester.id}`, type: "persistent", title: "Delete Transfer semester?", message: "Delete Transfer and all its entries? This can not be undone.", confirmLabel: "Delete", onConfirm: async () => { try { await api.deleteSemester(semester.id); await onChange?.(); navigate(`/gpa${window.location.search.replace(/&?(?:term|semester)=[^&]*/g, "")}`); } catch (err) { warning(err.message); } } })}>Delete semester</button></div></div>
+    <div className="grid-stats semester-stats"><div className="stat"><div className="label">{creditTerms.label}</div><div className="value mono">{Number(Number(semester.term_credits || 0).toFixed(6))}</div></div></div>
+    <div className="panel table-wrap">{items.length ? <table className="course-list-table transfer-course-table"><thead><tr>{[["name", "Class"], ["credits", "Credits"]].map(([key, label]) => <th key={key}><button className={sort === key ? "active" : ""} onClick={() => sortBy(key)}>{label}{sort === key ? (descending ? " ↓" : " ↑") : ""}</button></th>)}<th>Note</th><th /></tr></thead>
+      <tbody>{items.map((item) => <TransferCreditRow key={item.id} item={item} semesterId={semester.id} onChange={onChange} onError={setError} onRemove={remove} classLabels={classLabels} courseLabels={courseLabels} onAppearanceChange={onAppearanceChange} />)}</tbody>
+    </table> : <div className="empty"><span>No classes yet.</span><span>Add one below.</span></div>}<form className="row course-add-form" onSubmit={add}>
+      {classType === "named" ? <label className="course-name-field"><span className="muted">Course</span><span className="missing-field-wrap"><input className="input" placeholder="Course name" aria-label="Course name" value={name} onChange={(event) => setName(event.target.value)} /><MissingFieldOutline validation={validation} field="name" missing={!name.trim()} /></span></label> : <div className="course-code-box">
+        <MissingFieldOutline validation={validation} field="department" missing={!department.trim() && !courseNumber.trim() && validation.fields.includes("number")} shared />
+        <label><span className="muted">Course</span><span className="missing-field-wrap"><input className="input" placeholder="MAE" aria-label="Course" value={department} style={{ width: `${Math.max(60, department.length * 10 + 20)}px` }} onChange={(event) => setDepartment(event.target.value)} /><MissingFieldOutline validation={validation} field="department" missing={!department.trim() && !!courseNumber.trim()} /></span></label>
+        <label><span className="muted">Code</span><span className="missing-field-wrap"><input className="input" type="text" inputMode="numeric" placeholder="310" aria-label="Code" value={courseNumber} onChange={(event) => setCourseNumber(event.target.value.replace(/\D/g, ""))} /><MissingFieldOutline validation={validation} field="number" missing={!courseNumber.trim() && !!department.trim()} /></span></label>
+      </div>}
+      <label className="course-credits-field"><span className="muted">{creditTerms.label}</span><span className="missing-field-wrap"><input className="input" placeholder="3" aria-label={creditTerms.label} value={credits} onChange={(event) => setCredits(event.target.value)} /><MissingFieldOutline validation={validation} field="credits" missing={!validCredits} /></span></label>
+      <label className="course-credits-field transfer-note-field"><span className="muted">Note</span><input className="input" placeholder="Note" value={note} onChange={(event) => setNote(event.target.value)} /></label>
+      <button className={`btn ${canAdd ? "primary" : ""}`.trim()} type="submit" disabled={busy}>Add class</button>
+    </form>{error ? <p className="error" role="alert">{error}</p> : null}</div>
+    <section className="panel transfer-dashboard-options" style={{ marginTop: 16 }}>
+      <h2>On GPA Dashboard, include transferred classes in...</h2>
+      {[['courseCodes', 'Course Codes'], ['courseLevels', 'Course Levels'], ['sortByClass', 'Sort by class list']].map(([key, label]) => <label className="checkbox term-include-checkbox" key={key}><input className="term-include-checkbox-input" type="checkbox" checked={transferDashboard[key] === true} onChange={(event) => { const checked = event.target.checked; onAppearanceChange?.((appearance) => ({ ...appearance, transferDashboard: { ...(appearance.transferDashboard || {}), [key]: checked } })); }} />{label}</label>)}
+      <label className="checkbox term-include-checkbox"><input className="term-include-checkbox-input" type="checkbox" checked={semester.included} onChange={async (event) => { try { await api.patchSemester(semester.id, { included: event.target.checked }); await onChange(); } catch (err) { warning(err.message); } }} />Count of total credits</label>
+    </section>
+  </>;
+}
+
+export default function CourseList({ semesters, academicPeriods = [], onChange, flags = [], classLabels = [], courseLabels = {}, onAppearanceChange, onAcademicPeriodDelete, classType = "alphanumeric", gradebookType = "college", semesterTitles = [], highSchoolTerms: configuredHighSchoolTerms, highSchoolTermWeights = {}, highSchoolOverallRoundingByPeriod = {}, weightedGpa = false, termLabel = "Semester", termNames = {}, academicYearKey, academicPeriodName, onAcademicPeriodChange, onSemesterCreated, dataLoaded = true, gradebookId = null, colorAssignmentGrades = true, primaryColor, speculationMode = false, speculationCourses = {}, onSpeculationOverride, targetGp = 4, transferDashboard = {} }) {
   const creditTerms = useCreditTerms();
   const showScore = useShowScore();
   const periodLabel = String(termLabel || "Term").trim() || "Term";
@@ -476,7 +581,14 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
   async function setOverride(courseId, raw) {
     const course = courses.find((item) => item.id === courseId);
     if (!course) return;
-    if (speculationMode) { onSpeculationOverride?.(courseId, raw); return; }
+    if (speculationMode) {
+      const original = savedCourses.find((item) => item.id === courseId);
+      const originalValue = original?.credit_mode === "pass_fail"
+        ? (original.pass_fail_override || "")
+        : gpSelectValue(original?.gp_override, gpOptions(original));
+      onSpeculationOverride?.(courseId, raw, originalValue);
+      return;
+    }
     setOverrideDrafts((current) => ({ ...current, [courseId]: raw }));
     try {
       const updated = course.credit_mode === "pass_fail"
@@ -643,6 +755,7 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
   if (!semesterId) return <Navigate to={`/gpa?gradebook=${encodeURIComponent(gradebookQuery)}`} replace />;
   if (!dataLoaded) return <p className="muted">Loading…</p>;
   if (!current && !overallView) return <Navigate to={`/gpa?gradebook=${encodeURIComponent(gradebookQuery)}`} replace />;
+  if (current?.season === "transfer") return <TransferSemester key={current.id} semester={current} onChange={onChange} classType={classType} classLabels={classLabels} courseLabels={courseLabels} onAppearanceChange={onAppearanceChange} transferDashboard={transferDashboard} />;
   if (overallView) {
     return <><HighSchoolOverallView
       academicPeriodName={academicPeriodName || `${currentAcademicYearKey}–${String(Number(currentAcademicYearKey) + 1).slice(-2)}`}
@@ -966,7 +1079,7 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
                     </button>
                   </th>
                 ))}
-                {!isHighSchool || speculationMode ? <th>Override {!speculationMode && courses.some((course) => course.gp_override != null || course.pass_fail_override != null) && <button type="button" className="clear-semester-overrides" aria-label="Clear all overrides in this semester" title="Clear all overrides in this semester" disabled={clearingOverrides} onClick={clearSemesterOverrides}>×</button>}</th> : null}
+                {!isHighSchool || speculationMode ? <th><span className="course-list-header-label">Override</span> {!speculationMode && courses.some((course) => course.gp_override != null || course.pass_fail_override != null) && <button type="button" className="clear-semester-overrides" aria-label="Clear all overrides in this semester" title="Clear all overrides in this semester" disabled={clearingOverrides} onClick={clearSemesterOverrides}>×</button>}</th> : null}
                 <th />
               </tr>
             </thead>
@@ -1966,7 +2079,7 @@ function CourseMoveMenu({ course, semesters, isHighSchool = false, academicPerio
   const [coords, setCoords] = useState({ top: 0, left: 0, ready: false });
   const wrapRef = useRef(null);
   const menuRef = useRef(null);
-  const others = semesters.filter((s) => s.id !== course.semester_id);
+  const others = semesters.filter((s) => s.id !== course.semester_id && s.season !== "transfer");
   const currentPeriodKey = hsAcademicYearKey(semesters.find((item) => String(item.id) === String(course.semester_id)));
 
   useLayoutEffect(() => {

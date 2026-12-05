@@ -14,7 +14,7 @@ class Semester(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     gradebook_id: Mapped[str] = mapped_column(String(64), default="gradebook-1", nullable=False, index=True)
-    year: Mapped[int] = mapped_column(Integer)
+    year: Mapped[int | None] = mapped_column(Integer, nullable=True)
     season: Mapped[str] = mapped_column(String(64))
     included: Mapped[bool] = mapped_column(Boolean, default=True)
     progression_locked: Mapped[bool] = mapped_column(Boolean, default=False)
@@ -25,6 +25,16 @@ class Semester(Base):
     grade_snapshots: Mapped[list[GradeSnapshot]] = relationship(
         back_populates="semester", cascade="all, delete-orphan"
     )
+    transfer_credits: Mapped[list[TransferCredit]] = relationship(cascade="all, delete-orphan")
+
+
+class TransferCredit(Base):
+    __tablename__ = "transfer_credits"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    semester_id: Mapped[int] = mapped_column(ForeignKey("semesters.id"), index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    credits: Mapped[float] = mapped_column(Float)
+    note: Mapped[str] = mapped_column(Text, default="")
 
 
 class Course(Base):

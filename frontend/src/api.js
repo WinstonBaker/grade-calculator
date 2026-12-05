@@ -135,6 +135,9 @@ export const api = {
   createSemester: (body) => req("/api/semesters", { method: "POST", headers, body: JSON.stringify(body) }),
   patchSemester: (id, body) => req(`/api/semesters/${id}`, { method: "PATCH", headers, body: JSON.stringify(body) }),
   deleteSemester: (id) => req(`/api/semesters/${id}`, { method: "DELETE" }),
+  addTransferCredit: (id, body) => req(`/api/semesters/${id}/transfer-credits`, { method: "POST", headers, body: JSON.stringify(body) }),
+  updateTransferCredit: (id, creditId, body) => req(`/api/semesters/${id}/transfer-credits/${creditId}`, { method: "PUT", headers, body: JSON.stringify(body) }),
+  deleteTransferCredit: (id, creditId) => req(`/api/semesters/${id}/transfer-credits/${creditId}`, { method: "DELETE" }),
   courses: (params = {}) => {
     const q = new URLSearchParams();
     Object.entries(params).forEach(([k, v]) => {

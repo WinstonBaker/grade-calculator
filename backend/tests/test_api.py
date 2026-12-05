@@ -1619,7 +1619,8 @@ def test_transfer_semester_and_level_stats(tmp_path):
     try:
         created = client.post("/api/semesters", json={"year": 2024, "season": "transfer", "included": True})
         assert created.status_code == 200
-        assert created.json()["name"] == "2024 Transfer"
+        assert created.json()["name"] == "Transfer"
+        assert created.json()["year"] is None
         assert created.json()["season"] == "transfer"
         arbitrary = client.post("/api/semesters", json={"year": 2024, "season": "winter"})
         assert arbitrary.status_code == 200
@@ -1631,7 +1632,7 @@ def test_transfer_semester_and_level_stats(tmp_path):
         assert renamed.json()["season"] == "term 3"
         assert "transfer" in client.get("/api/meta").json()["seasons"]
 
-        sid = created.json()["id"]
+        sid = arbitrary.json()["id"]
         client.post("/api/courses", json={"semester_id": sid, "code": "MAE 310", "credits": 3, "gp_override": 4.0})
         client.post("/api/courses", json={"semester_id": sid, "code": "MATH 2310", "credits": 4, "gp_override": 3.0})
         client.post("/api/courses", json={"semester_id": sid, "code": "Seminar", "credits": 1, "gp_override": 4.0})

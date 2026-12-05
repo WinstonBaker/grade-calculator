@@ -164,7 +164,11 @@ def create_update_backup(version: str) -> Path:
             and path.is_file()
             and re.fullmatch(r"updatebackup-\d{8}-Version[^/\\]+\.zip", path.name)
         ),
-        key=lambda path: (path.stat().st_mtime_ns, path.name),
+        key=lambda path: (
+            path.stat().st_mtime_ns,
+            int(re.search(r"-(\d+)\.zip$", path.name).group(1)) if re.search(r"-(\d+)\.zip$", path.name) else 1,
+            path.name,
+        ),
         reverse=True,
     )
     for old_backup in backups[4:]:

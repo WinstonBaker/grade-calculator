@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 
 
 class SemesterCreate(BaseModel):
-    year: int
+    year: int | None = None
     season: str
     included: bool = True
     lock_previous: bool = False
@@ -17,6 +17,12 @@ class SemesterUpdate(BaseModel):
     season: str | None = None
     included: bool | None = None
     progression_locked: bool | None = None
+
+
+class TransferCreditInput(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    credits: float = Field(gt=0, allow_inf_nan=False)
+    note: str = ""
 
 
 class CourseCreate(BaseModel):

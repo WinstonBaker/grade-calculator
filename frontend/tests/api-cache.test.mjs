@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { build } from "esbuild";
 
 const bundle = await build({ entryPoints: ["src/api.js"], bundle: true, platform: "node", format: "esm", write: false, loader: { ".svg": "text" } });
-const { api, termScore } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`);
+const { api, termScore, assignmentPercent, gradeFromPercent } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`);
 
 test("score retains fractional units and decimal grades", () => {
   assert.equal(termScore(4.333, 1, 4), 1);
@@ -51,4 +51,13 @@ test("does not cache a course read made while a save is in progress", async () =
   await api.course(999);
   await api.course(999);
   assert.equal(reads, 2);
+});
+
+test("weighted speculation keeps exact fractional scores at grade cutoffs", () => {
+  const testGrade = assignmentPercent({ earned: 56, possible: 60 });
+  const testAverage = (testGrade + 100) / 2;
+  const total = (90 * 0.1 + testAverage * 0.6 + 100 * 0.3) / (0.1 + 0.6 + 0.3);
+  const scale = [{ letter: "A+", min_percent: 97, quality_points: 4.333 }, { letter: "A", min_percent: 93, quality_points: 4 }];
+  assert.equal(gradeFromPercent(total, scale).letter, "A+");
+  assert.equal(gradeFromPercent(96.999, scale).letter, "A");
 });

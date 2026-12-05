@@ -13,7 +13,7 @@ from typing import Any
 from sqlalchemy.orm import Session, joinedload
 
 from backend.engine import SEASON_LABELS
-from backend.models import AcademicYear, Assignment, Category, Course, GradeScale, ScaleProfile, ScaleProfileRow, Semester, Settings
+from backend.models import AcademicYear, Assignment, Category, Course, GradeScale, ScaleProfile, ScaleProfileRow, Semester, Settings, TransferCredit
 from backend.service import GRADEBOOK_SETTING_DEFAULTS, _gradebook_settings_map, _gradebook_values
 
 
@@ -200,6 +200,8 @@ def gradebook_setup_inventory(db: Session, gradebooks: list[dict]) -> dict:
 
 
 def _term_name(semester: Semester, gradebook_type: str = "college") -> str:
+    if semester.season == "transfer":
+        return "Transfer"
     label = SEASON_LABELS.get(str(semester.season or "").lower(), str(semester.season or "").title())
     if (gradebook_type or "college").strip().lower() == "high_school":
         return label
@@ -272,6 +274,7 @@ def export_gradebook_setups(db: Session, selections: list[dict], include_entered
                 "year": semester.year,
                 "season": semester.season,
                 "included": semester.included is True,
+                "transfer_credits": [{"name": item.name, "credits": item.credits, "note": item.note} for item in semester.transfer_credits],
                 "classes": [
                     _course_payload(course, include_entered_assignments)
                     for course in sorted(courses, key=lambda course: (str(course.code or "").strip().casefold(), course.id))
@@ -708,12 +711,17 @@ def import_gradebook_setups(db: Session, payload: dict, plan: list[dict]) -> dic
                 if has_some_explicit_class_destinations(term) and not is_explicitly_placed_term(term_key):
                     continue
                 chosen = str(term_destinations.get(term_key) or "new")
+                if term.get("season") == "transfer":
+                    existing = db.query(Semester).filter_by(gradebook_id=destination_id, season="transfer").first()
+                    if existing:
+                        imported_term_ids[term_key] = existing.id
+                        continue
                 if chosen != "new" and chosen.isdigit():
                     existing = db.query(Semester).filter(Semester.id == int(chosen), Semester.gradebook_id == destination_id).first()
                     if existing is not None:
                         imported_term_ids[term_key] = existing.id
                         continue
-                year = int(term.get("year") or datetime.now().year)
+                year = None if term.get("season") == "transfer" else int(term.get("year") or datetime.now().year)
                 semester = Semester(
                     gradebook_id=destination_id,
                     year=year,
@@ -725,6 +733,21 @@ def import_gradebook_setups(db: Session, payload: dict, plan: list[dict]) -> dic
                 db.flush()
                 imported_term_ids[term_key] = semester.id
                 created_term_ids.add(semester.id)
+
+            for term_key, term in terms.items():
+                if term.get("season") != "transfer" or term_key not in imported_term_ids:
+                    continue
+                destination = db.get(Semester, imported_term_ids[term_key])
+                if destination is None or destination.season != "transfer":
+                    continue
+                for item in term.get("transfer_credits", []):
+                    name = str(item.get("name") or "").strip()
+                    try:
+                        credits = float(item.get("credits"))
+                    except (TypeError, ValueError):
+                        continue
+                    if name and 0 < credits < float("inf"):
+                        db.add(TransferCredit(semester_id=destination.id, name=name[:200], credits=credits, note=str(item.get("note") or "")))
 
         if source_type == "high_school" and not cross_type:
             for period_key, period in periods.items():

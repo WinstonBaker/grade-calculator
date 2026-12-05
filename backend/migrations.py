@@ -16,7 +16,7 @@ from sqlalchemy.engine import Connection
 
 # Keep this number stable for the v1.4 data format. Future releases increment
 # it and register the migration that moves the previous format forward.
-CURRENT_SCHEMA_VERSION = 5
+CURRENT_SCHEMA_VERSION = 6
 Migration = Callable[[Connection], None]
 
 
@@ -56,7 +56,30 @@ def _migrate_v5(connection: Connection) -> None:
     connection.execute(text("ALTER TABLE grade_snapshots ADD COLUMN term_score FLOAT"))
 
 
-MIGRATIONS: dict[int, Migration] = {2: _migrate_v2, 3: _migrate_v3, 4: _migrate_v4, 5: _migrate_v5}
+def _migrate_v6(connection: Connection) -> None:
+    # SQLite cannot remove NOT NULL from an existing column in place. Keep
+    # the table name and IDs so all course and transfer references survive.
+    if connection.exec_driver_sql("PRAGMA foreign_keys").scalar():
+        raise RuntimeError("Cannot migrate semesters while SQLite foreign keys are enabled")
+    connection.exec_driver_sql("""CREATE TABLE semesters_yearless_migration (
+        id INTEGER NOT NULL PRIMARY KEY,
+        gradebook_id VARCHAR(64) NOT NULL DEFAULT 'gradebook-1',
+        year INTEGER,
+        season VARCHAR(64) NOT NULL,
+        included BOOLEAN DEFAULT 1,
+        progression_locked BOOLEAN DEFAULT 0,
+        CONSTRAINT uq_semesters_gradebook_year_season UNIQUE (gradebook_id, year, season)
+    )""")
+    connection.exec_driver_sql("""INSERT INTO semesters_yearless_migration
+        (id, gradebook_id, year, season, included, progression_locked)
+        SELECT id, gradebook_id, CASE WHEN lower(season) = 'transfer' THEN NULL ELSE year END,
+               season, included, progression_locked FROM semesters""")
+    connection.exec_driver_sql("DROP TABLE semesters")
+    connection.exec_driver_sql("ALTER TABLE semesters_yearless_migration RENAME TO semesters")
+    connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_semesters_gradebook_id ON semesters (gradebook_id)")
+
+
+MIGRATIONS: dict[int, Migration] = {2: _migrate_v2, 3: _migrate_v3, 4: _migrate_v4, 5: _migrate_v5, 6: _migrate_v6}
 
 
 def apply_forward_migrations(

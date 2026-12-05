@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import html
 import multiprocessing
 import socket
 import sys
@@ -72,7 +73,33 @@ def _wait_for_server(url: str, attempts: int = 80) -> None:
             return
         except Exception:
             time.sleep(0.1)
-    _fatal("The Grade Calculator server did not start. Check desktop.log and try again.")
+    raise RuntimeError("The Grade Calculator server did not start. Check desktop.log and try again.")
+
+
+LOADING_SCREEN = """<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">
+<style>body{margin:0;background:#12131a;color:#e8e4d9;font:16px system-ui,sans-serif;display:grid;place-items:center;height:100vh}
+main{text-align:center}.spinner{width:30px;height:30px;margin:0 auto 20px;border:3px solid #383941;border-top-color:#e4b86d;border-radius:50%;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}p{color:#aaa}</style></head>
+<body><main><div class="spinner"></div><strong>Grade Calculator</strong><p>Opening your gradebook…</p></main></body></html>"""
+
+
+def _start_server(window, port: int) -> None:
+    try:
+        import uvicorn
+        from backend.main import app
+
+        config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
+        server = uvicorn.Server(config)
+        threading.Thread(target=server.run, daemon=True).start()
+        _wait_for_server(f"http://127.0.0.1:{port}/api/meta")
+        window.load_url(f"http://127.0.0.1:{port}/gpa")
+    except Exception as exc:
+        logging.exception("Desktop server failed to start")
+        window.load_html(
+            '<body style="background:#12131a;color:#e8e4d9;font:16px system-ui;'
+            'padding:32px"><h2>Unable to open Grade Calculator</h2><p>'
+            + html.escape(str(exc)) + '</p><p>Check desktop.log and try again.</p></body>'
+        )
 
 
 def main() -> None:
@@ -89,22 +116,14 @@ def main() -> None:
     if not dist.exists():
         _fatal("The app UI is missing. Rebuild with: cd frontend && npm run build")
 
-    import uvicorn
     import webview
-    from backend.main import app
 
     port = _server_port()
-    config = uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning")
-    server = uvicorn.Server(config)
-    thread = threading.Thread(target=server.run, daemon=True)
-    thread.start()
-    _wait_for_server(f"http://127.0.0.1:{port}/api/meta")
-
     storage = data_dir / "webview"
     storage.mkdir(parents=True, exist_ok=True)
-    webview.create_window(
+    window = webview.create_window(
         f"Grade Calculator {__version__}",
-        f"http://127.0.0.1:{port}/gpa",
+        html=LOADING_SCREEN,
         width=1280,
         height=840,
         min_size=(960, 640),
@@ -112,7 +131,7 @@ def main() -> None:
         text_select=True,
         js_api=DesktopApi(),
     )
-    webview.start(private_mode=False, storage_path=str(storage))
+    webview.start(_start_server, (window, port), private_mode=False, storage_path=str(storage))
 
 
 if __name__ == "__main__":

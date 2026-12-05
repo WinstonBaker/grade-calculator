@@ -547,12 +547,31 @@ export default function App() {
       if (JSON.stringify(existing.projection || null) === JSON.stringify(projection)) return current;
       const next = { ...existing };
       if (projection) next.projection = projection; else delete next.projection;
+      if (!projection && next.overrideUnchanged) { delete next.override; delete next.overrideUnchanged; }
       if (!Object.keys(next).length) { const result = { ...current }; delete result[id]; return result; }
       return { ...current, [id]: next };
     });
   }, []);
-  const updateSpeculationOverride = useCallback((id, raw) => {
-    setSpeculationCourses((current) => ({ ...current, [id]: { ...(current[id] || {}), override: raw } }));
+  const updateSpeculationOverride = useCallback((id, raw, originalValue) => {
+    setSpeculationCourses((current) => {
+      const next = { ...(current[id] || {}) };
+      if (raw === originalValue) {
+        if (next.projection && originalValue !== "") {
+          next.override = raw;
+          next.overrideUnchanged = true;
+        } else {
+          delete next.override;
+          delete next.overrideUnchanged;
+        }
+      } else {
+        next.override = raw;
+        delete next.overrideUnchanged;
+      }
+      const result = { ...current };
+      if (Object.keys(next).length) result[id] = next;
+      else delete result[id];
+      return result;
+    });
   }, []);
   const appearanceSaveTimer = useRef(null);
   const appStateSaveTimer = useRef(null);
@@ -1507,7 +1526,7 @@ export default function App() {
 
   async function addSemester(e) {
     e.preventDefault();
-    const nextYear = isHighSchool ? nextHighSchoolAcademicYear(semesters) : Number(year) || 0;
+    const nextYear = isHighSchool ? nextHighSchoolAcademicYear(semesters) : season === "transfer" ? null : Number(year) || 0;
     const nextSeason = isHighSchool ? "fall" : season;
     if (isHighSchool && isPlaceholderAcademicPeriodLabel(academicPeriodDraft)) {
       warning("Enter an academic period name.");
@@ -1521,7 +1540,7 @@ export default function App() {
         return;
       }
     }
-    if (!Number.isInteger(nextYear) || nextYear <= 0) {
+    if (nextSeason !== "transfer" && (!Number.isInteger(nextYear) || nextYear <= 0)) {
       warning("Year must be a positive whole number.");
       return;
     }
@@ -1572,7 +1591,7 @@ export default function App() {
       }
     }
 
-    if (visibleSemesters.length && hasOlderUnlocked(visibleSemesters, nextYear, nextSeason, activeAppearance.semesterTitles)) {
+    if (nextSeason !== "transfer" && visibleSemesters.length && hasOlderUnlocked(visibleSemesters.filter((semester) => semester.season !== "transfer"), nextYear, nextSeason, activeAppearance.semesterTitles)) {
       push({
         id: "lock-previous-semester-graphs",
         type: "persistent",
@@ -1651,7 +1670,7 @@ export default function App() {
 
   const canAddSidebarSemester = isHighSchool
     ? !isPlaceholderAcademicPeriodLabel(academicPeriodDraft) && !highSchoolYearGroups(semesters, resolvedAcademicPeriodNames, academicPeriodOrder).some((group) => normalizedName(group.label) === normalizedName(academicPeriodDraft))
-    : Number.isInteger(Number(year)) && Number(year) > 0 && Boolean(season);
+    : season === "transfer" ? !visibleSemesters.some((semester) => semester.season === "transfer") : Number.isInteger(Number(year)) && Number(year) > 0 && Boolean(season);
 
   return (
     <CreditLabelProvider appearance={activeAppearance} gpaBasis={gpaBasis}>
@@ -1672,8 +1691,9 @@ export default function App() {
         {sidebarOverlayOpen ? (
           <button className="sidebar-overlay-scrim" type="button" aria-label="Close navigation" onClick={() => setSidebarOverlayOpen(false)} />
         ) : null}
-        {(isClassView || location.pathname === "/courses") && speculationMode && !sidebarOverlayOpen ? (
+        {(isClassView || (location.pathname === "/courses" && selectedSemester && selectedSemester !== "overall" && expandedSemester?.season !== "transfer")) && !sidebarOverlayOpen ? (
           <div className="mobile-speculation-toggle">
+            {isClassView && speculationMode && speculationSummary?.speculative ? <div className="mobile-speculation-summary"><SpeculationSummary summary={speculationSummary} /></div> : null}
             <SpeculationToggle enabled={speculationMode} onToggle={toggleSpeculationMode} />
           </div>
         ) : null}
@@ -1752,12 +1772,13 @@ export default function App() {
                 {isHighSchool ? <label className="semester-add-field muted">
                   <input className="semester-add-name" type="text" placeholder="Academic period" value={academicPeriodDraft} onChange={(e) => setAcademicPeriodDraft(e.target.value)} aria-label="Academic period name" autoFocus={!emptyGradebook} />
                 </label> : <>
-                  <label className="semester-add-field muted">
-                    <input className="semester-add-year" type="number" min="1" step="1" placeholder={String(new Date().getFullYear())} value={year} onChange={(e) => setYear(e.target.value)} aria-label="Year" autoFocus={!emptyGradebook} />
-                  </label>
+                  {season !== "transfer" ? <label className="semester-add-field muted">
+                    <input className="semester-add-year" type="number" min="1" step="1" placeholder={String(new Date().getFullYear())} value={season === "transfer" ? "" : year} disabled={season === "transfer"} onChange={(e) => setYear(e.target.value)} aria-label="Year" autoFocus={!emptyGradebook} />
+                  </label> : null}
                   <label className="semester-add-field muted">
                     <select className="semester-add-term" value={season} onChange={(e) => setSeason(e.target.value)} aria-label="Term">
                       {(activeAppearance.semesterTitles || SEASONS.map(([value, label]) => ({ id: value, name: label }))).map((term) => <option key={term.id} value={term.id}>{term.name}</option>)}
+                      <option value="transfer" disabled={visibleSemesters.some((semester) => semester.season === "transfer")}>Transfer</option>
                     </select>
                   </label>
                 </>}
@@ -1810,7 +1831,7 @@ export default function App() {
                     onClick={() => { if (appearance.expandSidebarClasses !== false) queueSidebarClassScroll(sem.id); }}
                     className={() => `nav-link semester-link ${!isClassView && selectedSemester === String(sem.id) ? "active" : ""}`}
                   >
-                    <span>{configuredTermNames[String(sem.id)] ? `${sem.year} ${configuredTermNames[String(sem.id)]}` : sem.name}</span>
+                    <span>{sem.season === "transfer" ? "Transfer" : configuredTermNames[String(sem.id)] ? `${sem.year} ${configuredTermNames[String(sem.id)]}` : sem.name}</span>
                     {(activeAppearance.weightedGpa === true && activeAppearance.wgpaInSidebar === true ? sem.term_wgpa : sem.term_gpa) != null ? (
                       <span className={`meta ${sem.included ? "" : "meta-excluded"}`}>
                         <span className={`meta-gpa ${sem.scenarioEdited ? "speculative-grade" : ""}`}>{fmtGpa(activeAppearance.weightedGpa === true && activeAppearance.wgpaInSidebar === true ? sem.term_wgpa : sem.term_gpa)}</span>
@@ -1820,7 +1841,7 @@ export default function App() {
                       </span>
                     ) : null}
                   </NavLink>
-                  {sidebarClassLinks(sem)}
+                  {sem.season !== "transfer" ? sidebarClassLinks(sem) : null}
                   </div>
                 ); }) : null)}
               </div>
@@ -1839,10 +1860,10 @@ export default function App() {
                 <path fill="currentColor" d="M19.14 12.94c.04-.31.06-.63.06-.94s-.02-.63-.06-.94l2.03-1.58a.49.49 0 0 0 .12-.61l-1.92-3.32a.49.49 0 0 0-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.49.49 0 0 0-.48-.41h-3.84a.49.49 0 0 0-.47.41l-.36 2.54c-.59.24-1.13.57-1.62.94l-2.39-.96a.49.49 0 0 0-.59.22l-1.92 3.32a.49.49 0 0 0 .12.61l2.03 1.58c-.04.31-.06.63-.06.94s.02.63.06.94l-2.03 1.58a.49.49 0 0 0-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.48-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.49.49 0 0 0-.12-.61l-2.03-1.58zM12 15.6a3.6 3.6 0 1 1 0-7.2 3.6 3.6 0 0 1 0 7.2z" />
               </svg>
             </NavLink>
-            {isClassView || (location.pathname === "/courses" && selectedSemester && selectedSemester !== "overall") ? <SpeculationToggle enabled={speculationMode} onToggle={toggleSpeculationMode} /> : null}
+            {isClassView || (location.pathname === "/courses" && selectedSemester && selectedSemester !== "overall" && expandedSemester?.season !== "transfer") ? <SpeculationToggle enabled={speculationMode} onToggle={toggleSpeculationMode} /> : null}
           </div>
         </aside>
-        <main className="main" key={location.pathname}>
+        <main className={`main ${isClassView || (location.pathname === "/courses" && selectedSemester && selectedSemester !== "overall") ? "main-with-speculation-control" : ""}`} key={location.pathname}>
           <Suspense fallback={<p className="muted">Loading…</p>}>
             <Routes>
             <Route path="/" element={null} />
@@ -1872,6 +1893,7 @@ export default function App() {
                   flags={activeAppearance.flags}
                   classLabels={activeAppearance.classLabels}
                   courseLabels={activeAppearance.courseLabels}
+                  transferDashboard={activeAppearance.transferDashboard}
                   onAppearanceChange={updateGradebookAppearance}
                   colorFlaggedAssignments={activeAppearance.colorFlaggedAssignments}
                   readableTextBackground={activeAppearance.readableTextBackground}
@@ -1916,7 +1938,7 @@ export default function App() {
                 />
               }
             />
-            <Route path="/gpa" element={<GpaDashboard onChange={refresh} flags={activeAppearance.flags} classLabels={activeAppearance.classLabels} courseLabels={activeAppearance.courseLabels} semesterIds={visibleSemesters.map((sem) => sem.id)} termNames={configuredTermNames} periodNames={configuredPeriodNames} periodOrder={visibleAcademicYears.map((group) => group.label)} gradebookId={selectedGradebookId} semesterTitles={activeAppearance.semesterTitles} highSchoolMode={isHighSchool} highSchoolTerms={activeAppearance.highSchoolTerms} highSchoolTermsByPeriod={activeAppearance.highSchoolTermsByPeriod} classType={activeAppearance.classType} weightedGpa={activeAppearance.weightedGpa === true} termLabel={termLabel} termLabelId={activeAppearance.termLabelId} minCreditsValue={minCredits} onMinCreditsChange={setMinCredits} colorAssignmentGrades={activeAppearance.gradeColors} primaryColor={activeAppearance.primary} tertiaryColor={activeAppearance.tertiary} />} />
+            <Route path="/gpa" element={<GpaDashboard onChange={refresh} flags={activeAppearance.flags} classLabels={activeAppearance.classLabels} courseLabels={activeAppearance.courseLabels} transferDashboard={activeAppearance.transferDashboard} semesterIds={visibleSemesters.map((sem) => sem.id)} termNames={configuredTermNames} periodNames={configuredPeriodNames} periodOrder={visibleAcademicYears.map((group) => group.label)} gradebookId={selectedGradebookId} semesterTitles={activeAppearance.semesterTitles} highSchoolMode={isHighSchool} highSchoolTerms={activeAppearance.highSchoolTerms} highSchoolTermsByPeriod={activeAppearance.highSchoolTermsByPeriod} classType={activeAppearance.classType} weightedGpa={activeAppearance.weightedGpa === true} termLabel={termLabel} termLabelId={activeAppearance.termLabelId} minCreditsValue={minCredits} onMinCreditsChange={setMinCredits} colorAssignmentGrades={activeAppearance.gradeColors} primaryColor={activeAppearance.primary} tertiaryColor={activeAppearance.tertiary} />} />
             <Route
               path="/settings"
               element={
