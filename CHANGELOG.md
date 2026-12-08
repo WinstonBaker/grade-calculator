@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.4.4
+
+- Fixed macOS update backups and opening feedback in the default browser.
+- Improved speculation calculations and enabled speculative grade cutoff changes.
+- Refined transfer notes, grade cutoffs, and the grade needed table.
+
+## v2.4.3
+
+- Added transfer credits and refined dashboard summaries and speculation.
+
 ## v2.4.2
 
 - Improved grade progression chart marker spacing and line layering.

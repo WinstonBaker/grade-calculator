@@ -118,6 +118,37 @@ def test_create_update_backup_uses_program_backups_folder(tmp_path, monkeypatch)
         assert archive.namelist() == ["data.txt"]
 
 
+def test_macos_update_backup_stays_outside_app_bundle(tmp_path, monkeypatch):
+    data = tmp_path / "Application Support" / "Grade Calculator"
+    data.mkdir(parents=True)
+    (data / "grades-v1.db").write_text("grades", encoding="utf-8")
+    monkeypatch.setattr("backend.updates.current_platform", lambda: "macos")
+    monkeypatch.setattr("backend.updates.user_data_dir", lambda: data)
+    monkeypatch.setattr("backend.updates.program_dir", lambda: tmp_path / "protected.app")
+    backup = create_update_backup("2.2.2")
+    assert backup.parent == data / "Backups"
+    with zipfile.ZipFile(backup) as archive:
+        assert archive.namelist() == ["grades-v1.db"]
+
+
+def test_macos_installer_handoff_opens_package_after_exit(tmp_path, monkeypatch):
+    from backend.updates import _stage_macos_installer
+    mount = tmp_path / "mount"
+    mount.mkdir()
+    (mount / "Grade Calculator.pkg").touch()
+    dmg = tmp_path / "update.dmg"
+    calls = []
+    monkeypatch.setattr("backend.updates.tempfile.mkdtemp", lambda **_kwargs: str(mount))
+    monkeypatch.setattr("backend.updates.subprocess.run", lambda *_args, **_kwargs: type("Result", (), {"returncode": 0})())
+    monkeypatch.setattr("backend.updates.write_update_status", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr("backend.updates._spawn_detached", lambda command: calls.append(command))
+    _stage_macos_installer(dmg, "2.4.3")
+    script = (tmp_path / "open-update-installer.sh").read_text(encoding="utf-8")
+    assert "while kill -0" in script
+    assert "Grade Calculator.pkg" in script
+    assert calls[0][0] == "/bin/bash"
+
+
 def test_update_backups_keep_only_five_and_preserve_other_files(tmp_path, monkeypatch):
     program = tmp_path / "program"
     data = tmp_path / "user-data"

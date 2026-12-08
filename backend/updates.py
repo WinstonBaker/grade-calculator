@@ -135,7 +135,9 @@ def set_update_notifications_disabled(disabled: bool) -> dict:
 
 def create_update_backup(version: str) -> Path:
     data_root = user_data_dir()
-    folder = program_dir() / "Backups"
+    # macOS app bundles in /Applications are normally administrator-owned and
+    # must not be modified (doing so also invalidates a signed bundle).
+    folder = (data_root if current_platform() == "macos" else program_dir()) / "Backups"
     folder.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d")
     target = folder / f"updatebackup-{stamp}-Version{normalize_version(version) or __version__}.zip"
@@ -743,6 +745,33 @@ def _stage_macos_replace(dmg: Path, version: str) -> None:
     _spawn_detached(["/bin/bash", str(script)])
 
 
+def _stage_macos_installer(dmg: Path, version: str) -> None:
+    """Open the installer after exit when the installed bundle is protected."""
+    mount = Path(tempfile.mkdtemp(prefix="grade-calculator-update-"))
+    attached = subprocess.run(
+        ["hdiutil", "attach", "-nobrowse", "-readonly", "-mountpoint", str(mount), str(dmg)],
+        check=False, capture_output=True, text=True,
+    )
+    if attached.returncode != 0:
+        mount.rmdir()
+        raise RuntimeError((attached.stderr or attached.stdout or "Could not mount the update disk image").strip())
+    packages = list(mount.glob("*.pkg"))
+    if len(packages) != 1:
+        subprocess.run(["hdiutil", "detach", str(mount), "-quiet"], check=False)
+        raise RuntimeError("The update disk image must contain one installer package")
+    script = dmg.parent / "open-update-installer.sh"
+    write_update_status("pending", version=version, staged=str(dmg), message="Opening the downloaded installer…")
+    script.write_text("\n".join([
+        "#!/bin/bash",
+        f"app_pid={os.getpid()}",
+        'while kill -0 "$app_pid" 2>/dev/null; do sleep 1; done',
+        f"open {_sh_single_quote(str(packages[0]))}",
+        "",
+    ]), encoding="utf-8")
+    script.chmod(0o755)
+    _spawn_detached(["/bin/bash", str(script)])
+
+
 def apply_update() -> dict:
     info = check_for_updates()
     if not can_apply_in_place():
@@ -767,10 +796,18 @@ def apply_update() -> dict:
     _download_file(url, staged)
 
     platform = current_platform()
+    installer_requires_action = False
     if platform == "windows":
         _stage_windows_installer(staged, version)
     elif platform == "macos":
-        _stage_macos_replace(staged, version)
+        bundle = _macos_bundle_path()
+        if os.access(bundle.parent, os.W_OK):
+            _stage_macos_replace(staged, version)
+        else:
+            if bundle != Path("/Applications/Grade Calculator/Grade Calculator.app"):
+                raise RuntimeError("The installed app folder is not writable. Install the latest release manually, then open it from /Applications/Grade Calculator.")
+            _stage_macos_installer(staged, version)
+            installer_requires_action = True
     else:
         raise RuntimeError("In-place updates are not supported on this platform")
 
@@ -778,6 +815,7 @@ def apply_update() -> dict:
         "ok": True,
         "frozen": True,
         "restarting": True,
+        "installer_requires_action": installer_requires_action,
         "version": version,
         "staged_path": str(staged),
         "backup_path": str(backup),

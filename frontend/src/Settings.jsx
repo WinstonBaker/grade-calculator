@@ -1558,7 +1558,9 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
       const result = await api.applyUpdate();
       if (result.restarting) {
         restarting = true;
-        setUpdateMessage("Launching the installer and restarting…");
+        setUpdateMessage(result.installer_requires_action
+          ? "Opening the installer. Follow its prompts to complete the update, then reopen the app."
+          : "Launching the installer and restarting…");
         return;
       }
       const fallback = result.download_url || result.release_url || info.download_url || meta?.release_url;

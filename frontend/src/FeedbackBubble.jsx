@@ -7,6 +7,8 @@ export default function FeedbackBubble({ repo }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
   const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [opening, setOpening] = useState(false);
   const panelRef = useRef(null);
   const bubbleRef = useRef(null);
 
@@ -32,7 +34,7 @@ export default function FeedbackBubble({ repo }) {
     };
   }, [open]);
 
-  function submit(event) {
+  async function submit(event) {
     event.preventDefault();
     const text = message.trim();
     if (!text) return;
@@ -47,9 +49,23 @@ export default function FeedbackBubble({ repo }) {
     ].join("\n");
     const targetRepo = (repo || DEFAULT_REPO).replace(/^https?:\/\/github\.com\//, "");
     const url = `https://github.com/${targetRepo}/issues/new?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`;
-    window.open(url, "_blank", "noopener,noreferrer");
-    setMessage("");
-    setOpen(false);
+    setError("");
+    setOpening(true);
+    try {
+      const desktopApi = window.pywebview?.api;
+      if (desktopApi?.open_feedback_url) {
+        const result = await desktopApi.open_feedback_url(url);
+        if (!result?.opened) throw new Error("Could not open the default browser.");
+      } else {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+      setMessage("");
+      setOpen(false);
+    } catch (err) {
+      setError(err?.message || "Could not open the default browser. Please try again.");
+    } finally {
+      setOpening(false);
+    }
   }
 
   const panel = open ? createPortal(
@@ -83,8 +99,9 @@ export default function FeedbackBubble({ repo }) {
               placeholder="Report a bug, idea, or class grading structure that can't be implemented"
             />
           </label>
-          <button className="btn small primary" type="submit" disabled={!message.trim()}>
-            Continue on GitHub
+          {error ? <p className="error" role="alert">{error}</p> : null}
+          <button className="btn small primary" type="submit" disabled={!message.trim() || opening}>
+            {opening ? "Opening…" : "Continue on GitHub"}
           </button>
         </form>
       , document.body) : null;

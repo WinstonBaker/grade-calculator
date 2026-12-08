@@ -349,12 +349,16 @@ function pointsCourseSummary(course) {
       possible += pointsPossibleForAssignment(assignment);
     }
     for (const assignment of category.assignments || []) {
+      if (!assignment.is_bonus && assignment.earned != null && assignment.possible == null) {
+        bonusPoints += Number(assignment.earned);
+      }
       if (
         assignment.is_bonus
         && assignment.earned != null
-        && (assignment.possible == null || Number(assignment.possible) === 0)
+        && (category.include_bonus || assignment.possible == null || Number(assignment.possible) === 0)
       ) {
         bonusPoints += Number(assignment.earned);
+        if (category.include_bonus && (assignment.possible == null || Number(assignment.possible) === 0)) bonusPoints += Number(assignment.earned);
       }
     }
   }
@@ -436,7 +440,7 @@ function speculativeAssignment(assignment, raw, category, gradingMode) {
     return { ...assignment, display: text, score_input: text, earned: percent, possible };
   }
   return Number.isFinite(percent)
-    ? { ...assignment, display: text, score_input: text, earned: percent, possible: assignment.possible ?? 100 }
+    ? { ...assignment, display: text, score_input: text, earned: percent, possible: 100 }
     : assignment;
 }
 
@@ -518,6 +522,30 @@ function bonusCategoryTotal(category) {
 
 function speculativeCategoryPercent(category, categories, seen = new Set()) {
   if (category.is_bonus_category) return bonusCategoryTotal(category);
+
+  if (category.aggregation === "points_ratio") {
+    const assignments = category.assignments || [];
+    const scored = assignments.filter((item) => !item.is_bonus && item.earned != null && item.possible !== 0);
+    const kept = rankedPointsAssignments(scored, Number(category.drop_count) || 0, 0).map((item) => ({ ...item }));
+    const nextSeen = new Set(seen).add(category.id);
+    if (category.replace_with_category_id != null && !nextSeen.has(category.replace_with_category_id)) {
+      const other = categories.find((item) => item.id === category.replace_with_category_id);
+      const replacement = other ? speculativeCategoryPercent({ ...other, replace_with_category_id: null }, categories, nextSeen) : null;
+      const candidates = kept.filter((item) => item.possible != null && Number(item.possible) > 0)
+        .sort((a, b) => (Number(a.earned) / Number(a.possible)) - (Number(b.earned) / Number(b.possible)) || String(a.name || "").localeCompare(String(b.name || "")));
+      for (const item of candidates.slice(0, Math.max(0, Number(category.replace_count) || 0))) {
+        if (replacement == null || replacement <= 100 * Number(item.earned) / Number(item.possible)) break;
+        item.earned = replacement * Number(item.possible) / 100;
+      }
+    }
+    const possible = sumNumbers(kept.map((item) => item.possible == null ? 0 : Number(item.possible)));
+    if (possible <= 0) return null;
+    const numerator = sumNumbers(kept.map((item) => item.earned));
+    const zeroBonus = sumNumbers(assignments.filter((item) => item.earned != null && (item.possible == null || Number(item.possible) === 0)).map((item) => item.earned));
+    const assignmentBonus = sumNumbers(assignments.filter((item) => item.is_bonus && item.bonus_type !== "category" && item.earned != null && item.possible != null && Number(item.possible) !== 0).map((item) => item.earned));
+    const categoryBonus = sumNumbers(assignments.filter((item) => item.is_bonus && item.bonus_type === "category" && item.earned != null && item.possible != null && Number(item.possible) !== 0).map((item) => item.earned));
+    return 100 * (numerator + zeroBonus) / possible + categoryBonus + (kept.length ? assignmentBonus / kept.length : 0);
+  }
 
   const regular = (category.assignments || [])
     .filter((assignment) => !assignment.is_bonus)
@@ -888,19 +916,21 @@ function speculativeCourseFromScores(course, scores) {
 
 function weightedCourseSummary(course) {
   const regular = (course?.categories || []).filter((category) => !category.is_bonus_category);
-  const used = regular
-    .map((category) => [
-      speculativeCategoryEffectiveWeight(category),
+  const schemes = course?.speculative && course.dynamic_weighting_enabled && course.dynamic_weighting?.options?.length
+    ? course.dynamic_weighting.options.map((option) => option.weights || {}) : [null];
+  const classPercents = schemes.map((weights) => {
+    const used = regular.map((category) => [
+      weights ? Number(weights[String(category.id)] || 0) : speculativeCategoryEffectiveWeight(category),
       course?.speculative ? speculativeCategoryPercent(category, course.categories) : category.percent == null ? null : Number(category.percent),
-    ])
-    .filter(([weight, percent]) => Number.isFinite(weight) && weight > 0 && Number.isFinite(percent));
-  if (!used.length) return null;
-  const weightTotal = used.reduce((sum, [weight]) => sum + weight, 0);
-  if (!weightTotal) return null;
-  const classPercent = used.reduce((sum, [weight, percent]) => sum + weight * percent, 0) / weightTotal;
-  const bonusCategory = (course.categories || []).find((category) => category.is_bonus_category);
+    ]).filter(([weight, percent]) => Number.isFinite(weight) && weight > 0 && Number.isFinite(percent));
+    const total = used.reduce((sum, [weight]) => sum + weight, 0);
+    return total ? used.reduce((sum, [weight, percent]) => sum + weight * percent, 0) / total : null;
+  }).filter((value) => value != null && Number.isFinite(value));
+  if (!classPercents.length) return null;
+  const classPercent = Math.max(...classPercents);
+  const bonusCategories = (course.categories || []).filter((category) => category.is_bonus_category && category.aggregation !== "points_ratio");
   const bonusPercent = course.bonus_mode === "category"
-    ? (course?.speculative ? bonusCategoryTotal(bonusCategory) : Number(bonusCategory?.percent) || 0)
+    ? bonusCategories.reduce((sum, category) => sum + (course?.speculative ? bonusCategoryTotal(category) : Number(category.percent) || 0), 0)
     : course.bonus_mode === "none" || course.bonus_mode === "static_points"
       ? 0
       : Number(course.bonus_points) || 0;
@@ -1137,6 +1167,7 @@ export default function Gradebook({ onChange, colorAssignmentGrades = true, flag
   const [categoryModal, setCategoryModal] = useState(null);
   const [dragCatId, setDragCatId] = useState(null);
   const speculativeScores = speculationData?.scores || EMPTY_SPECULATION_OBJECT;
+  const speculativeCutoffs = speculationMode ? speculationData?.cutoffs : null;
   const speculativeBulkAssignmentIds = speculationData?.bulkIds || EMPTY_SPECULATION_SET;
   const speculativeBulkBaseScores = speculationData?.bulkBase || EMPTY_SPECULATION_OBJECT;
   const setSpeculativeScores = (value) => onSpeculationFieldChange?.(id, "scores", value);
@@ -1579,7 +1610,7 @@ export default function Gradebook({ onChange, colorAssignmentGrades = true, flag
     }
   }, [course, examCatId]);
 
-  const displayCourse = speculativeCourseFromScores(course, speculativeScores);
+  const displayCourse = speculativeCourseFromScores(course && speculativeCutoffs ? { ...course, ...speculativeCutoffs } : course, speculativeScores);
   if (!course) return <p className="muted">{error || "Loading…"}</p>;
   const bonusCategory = course.categories.find((category) => category.is_bonus_category);
   const displayBonusCategory = displayCourse.categories.find((category) => category.is_bonus_category);
@@ -1600,12 +1631,13 @@ export default function Gradebook({ onChange, colorAssignmentGrades = true, flag
         : [];
     }),
   );
-  const intervalCourse = speculativeCourseFromScores(course, intervalSpeculativeScores);
+  const intervalCourse = speculativeCourseFromScores(course && speculativeCutoffs ? { ...course, ...speculativeCutoffs } : course, intervalSpeculativeScores);
   const gradeInterval = courseGradeInterval(intervalCourse, displayCourse);
   const actualGradeCourse = displayCourse.credit_mode === "pass_fail"
     ? { ...displayCourse, pass_fail_override: null }
     : displayCourse;
-  const speculationPreview = speculationMode && Object.keys(speculativeScores).length > 0;
+  const cutoffChanges = speculativeCutoffs && Object.keys(speculativeCutoffs).some((key) => key !== 'scale_profile_id' && JSON.stringify(speculativeCutoffs[key]) !== JSON.stringify(course[key]));
+  const speculationPreview = speculationMode && (Object.keys(speculativeScores).length > 0 || cutoffChanges);
   const trueGrade = trueGradeFromCourse({
     ...actualGradeCourse,
     percent: displayCoursePercent,
@@ -1765,7 +1797,7 @@ export default function Gradebook({ onChange, colorAssignmentGrades = true, flag
 
   return (
     <div className={speculationMode ? "gradebook speculation-mode" : "gradebook"}>
-      <SpeculationSummaryReporter summary={speculationSummary} onChange={onSpeculationSummaryChange} courseId={id} onProjection={onSpeculationProjectionChange} projection={speculationPreview ? { changes: speculativeChangeDetails(course, speculativeScores), percent: displayCoursePercent, letter: trueGrade.letter, base_quality_points: trueGrade.qualityPoints, quality_points: trueGrade.qualityPoints, natural_quality_points: trueGrade.qualityPoints, natural_letter: trueGrade.letter, score: trueGrade.score, natural_score: trueGrade.score, gp_override: null, pass_fail_override: null } : null} />
+      <SpeculationSummaryReporter summary={speculationSummary} onChange={onSpeculationSummaryChange} courseId={id} onProjection={onSpeculationProjectionChange} projection={speculationPreview ? { changes: speculativeChangeDetails(course, speculativeScores), cutoffChanges: Boolean(cutoffChanges), percent: displayCoursePercent, letter: trueGrade.letter, base_quality_points: trueGrade.qualityPoints, quality_points: trueGrade.qualityPoints, natural_quality_points: trueGrade.qualityPoints, natural_letter: trueGrade.letter, score: trueGrade.score, natural_score: trueGrade.score, gp_override: null, pass_fail_override: null } : null} />
       <div className="gradebook-header">
         <div className="gradebook-header-title">
           <p className="muted">
@@ -2099,7 +2131,7 @@ export default function Gradebook({ onChange, colorAssignmentGrades = true, flag
             </div>
             <div className="course-settings-actions">
               <button
-                className={`btn course-settings-cutoffs ${showScale ? "primary" : ""}`}
+                className={`btn course-settings-cutoffs grade-scale-toggle ${showScale ? "primary" : ""}`}
                 type="button"
                 aria-pressed={showScale}
                 aria-expanded={showScale}
@@ -2135,10 +2167,17 @@ export default function Gradebook({ onChange, colorAssignmentGrades = true, flag
             <div className="course-settings-expansion">
               {showScale ? (
                 <ScaleEditor
-                  course={course}
+                  key={`${course.id}-${speculationMode ? 'speculation' : 'saved'}`}
+                  course={displayCourse}
+                  originalCourse={speculationMode ? course : null}
+                  speculationMode={speculationMode}
                   profiles={profiles}
                   presets={presets}
                   onSave={async (rows, passFail, minimumPassingLetter) => {
+                    if (speculationMode) {
+                      onSpeculationFieldChange?.(id, "cutoffs", (current) => ({ ...current, scale: rows, pass_fail: passFail || displayCourse.pass_fail, minimum_passing_letter: minimumPassingLetter || displayCourse.minimum_passing_letter }));
+                      return;
+                    }
                     try {
                       setCourse(await api.updateScale(course.id, rows, passFail || course.pass_fail, minimumPassingLetter || course.minimum_passing_letter));
                       setError("");
@@ -2147,6 +2186,11 @@ export default function Gradebook({ onChange, colorAssignmentGrades = true, flag
                     }
                   }}
                   onApply={async ({ profileId, presetId }) => {
+                    if (speculationMode) {
+                      const selection = profileId ? profiles.find((item) => item.id === profileId) : presets.find((item) => item.id === presetId);
+                      if (selection) onSpeculationFieldChange?.(id, "cutoffs", (current) => ({ ...current, scale: selection.rows.map((row) => ({ ...row })), pass_fail: selection.pass_fail, minimum_passing_letter: selection.minimum_passing_letter, scale_profile_id: profileId || null }));
+                      return;
+                    }
                     try {
                       setCourse(await api.resetScale(course.id, profileId ? { scale_profile_id: profileId } : { preset_id: presetId }));
                       setError("");
@@ -2154,7 +2198,7 @@ export default function Gradebook({ onChange, colorAssignmentGrades = true, flag
                       setError(err.message);
                     }
                   }}
-                  onRoundingChange={(grade_rounding) => saveCourse({ grade_rounding })}
+                  onRoundingChange={(grade_rounding) => speculationMode ? onSpeculationFieldChange?.(id, "cutoffs", (current) => ({ ...current, grade_rounding })) : saveCourse({ grade_rounding })}
                 />
               ) : (
                 <DynamicWeightingEditor
@@ -2424,7 +2468,7 @@ function DynamicWeightingEditor({ course, onChange, onError }) {
   })();
 
   return (
-    <div className="panel" style={{ marginBottom: 16 }}>
+    <div className="panel class-scale-editor" style={{ marginBottom: 16 }}>
       <div className="tooltip-heading">
         <h2>Dynamic weighting</h2>
         <Tooltip text="Compare alternate category weight schemes. When enabled, the scheme with the highest course grade is applied automatically, and category weight fields are locked." />
@@ -2528,7 +2572,7 @@ function DynamicWeightingEditor({ course, onChange, onError }) {
   );
 }
 
-function ScaleEditor({ course, profiles, presets, onSave, onApply, onRoundingChange }) {
+function ScaleEditor({ course, profiles, presets, onSave, onApply, onRoundingChange, originalCourse = null, speculationMode = false }) {
   const [rows, setRows] = useState(course.scale.map((r) => ({ ...r })));
   const [passFail, setPassFail] = useState(course.pass_fail || { rows: [{ label: "S", min_percent: 70 }, { label: "U", min_percent: 0 }] });
   const [minimumPassingLetter, setMinimumPassingLetter] = useState(course.minimum_passing_letter || "C-");
@@ -2557,6 +2601,7 @@ function ScaleEditor({ course, profiles, presets, onSave, onApply, onRoundingCha
   function changeRows(nextRows) {
     setRows(nextRows);
     clearTimeout(saveTimer.current);
+    if (speculationMode) { onSave(nextRows, passFail, minimumPassingLetter); return; }
     saveTimer.current = setTimeout(async () => {
       setSaving(true);
       try {
@@ -2570,6 +2615,7 @@ function ScaleEditor({ course, profiles, presets, onSave, onApply, onRoundingCha
   function changePassFail(next) {
     setPassFail(next);
     clearTimeout(saveTimer.current);
+    if (speculationMode) { onSave(rows, next, minimumPassingLetter); return; }
     saveTimer.current = setTimeout(async () => {
       setSaving(true);
       try {
@@ -2590,7 +2636,7 @@ function ScaleEditor({ course, profiles, presets, onSave, onApply, onRoundingCha
         <label className="muted scale-default-field">
           Default scale
           <select
-            className="select scale-default-select"
+            className={`select scale-default-select ${originalCourse && JSON.stringify(course.scale) !== JSON.stringify(originalCourse.scale) ? 'speculative-grade' : ''}`}
             style={{ display: "block", marginTop: 6, width: "min(100%, 360px)" }}
             value={selectedScaleValue}
             disabled={saving}
@@ -2640,7 +2686,7 @@ function ScaleEditor({ course, profiles, presets, onSave, onApply, onRoundingCha
             <Tooltip anchor="icon" text="Rounds the overall class percentage before applying grade cutoffs. Rounding can move the grade across a cutoff, changing its letter grade and grade points (GP)." />
           </span>
           <select
-            className="select"
+            className={`select ${originalCourse && course.grade_rounding !== originalCourse.grade_rounding ? 'speculative-grade' : ''}`}
             value={course.grade_rounding == null ? "" : String(course.grade_rounding)}
             onChange={(e) =>
               onRoundingChange?.(e.target.value === "" ? null : Number(e.target.value))
@@ -2657,14 +2703,17 @@ function ScaleEditor({ course, profiles, presets, onSave, onApply, onRoundingCha
       <div className="grade-scale-table">
         <ScaleRowsEditor
           rows={rows}
+          originalRows={originalCourse?.scale}
+          originalMinimumPassingLetter={originalCourse?.minimum_passing_letter}
           onChange={changeRows}
+          commitNumbersOnBlur
           minimumPassingLetter={minimumPassingLetter}
           onMinimumPassingLetterChange={(letter) => {
             setMinimumPassingLetter(letter);
             onSave(rows, passFail, letter);
           }}
         />
-        <PassFailScaleEditor passFail={passFail} scale={rows} onChange={changePassFail} />
+        <PassFailScaleEditor passFail={passFail} originalPassFail={originalCourse?.pass_fail} scale={rows} onChange={changePassFail} />
       </div>
     </div>
   );
@@ -2698,6 +2747,7 @@ function ExamCalc({ course, examCatId, examScoreRaw, onExamCatId, onExamScoreRaw
     course.exam_total_points == null ? "" : formatGradeNumber(course.exam_total_points),
   );
   const [examScoreEditing, setExamScoreEditing] = useState(false);
+  const [targetFinalGrade, setTargetFinalGrade] = useState("");
   const [mode, setMode] = useState("exam");
   useEffect(() => {
     setExamTotalPointsRaw(
@@ -2756,6 +2806,15 @@ function ExamCalc({ course, examCatId, examScoreRaw, onExamCatId, onExamScoreRaw
   const tableRows = pointsMode
     ? (Number(effectiveExamTotalPointsRaw) > 0 ? needed : blankRows)
     : selected ? needed : blankRows;
+  const customTarget = useMemo(() => {
+    if (!targetFinalGrade.trim()) return null;
+    const target = Number(targetFinalGrade);
+    if (!Number.isFinite(target) || target < 0) return null;
+    const targetCourse = { ...course, scale: [{ letter: "Target", min_percent: target, quality_points: 0 }] };
+    return pointsMode
+      ? pointsExamNeededRows(targetCourse, effectiveExamTotalPointsRaw, selected ? resolvedId : null)[0] || null
+      : selected ? examNeededRows(targetCourse, resolvedId)[0] || null : null;
+  }, [course, targetFinalGrade, pointsMode, effectiveExamTotalPointsRaw, selected, resolvedId]);
   const remaining = useMemo(() => remainingAverageNeeded(course), [course]);
   const remainingRows = remaining.rows || [];
   const showingRemaining = mode === "remaining";
@@ -2945,6 +3004,17 @@ function ExamCalc({ course, examCatId, examScoreRaw, onExamCatId, onExamScoreRaw
               </tbody>
             </table>
           )}
+          <div className="exam-custom-target">
+            <label className="muted">
+              Target Final Grade
+              <span className="exam-custom-target-input"><input className="input" type="number" min="0" step="any" placeholder="95" value={targetFinalGrade} onChange={(event) => setTargetFinalGrade(event.target.value)} aria-label="Target Final Grade" /><span aria-hidden="true">%</span></span>
+            </label>
+            {targetFinalGrade.trim() ? <div className="exam-custom-target-result" aria-live="polite">
+              {customTarget && (pointsMode ? customTarget.needed_points : customTarget.needed) != null
+                ? <><span className="muted">Exam needed</span> <strong className={`mono ${((pointsMode ? customTarget.needed_percent : customTarget.needed) > 100) ? "neg" : ((pointsMode ? customTarget.needed_percent : customTarget.needed) < 0) ? "pos" : ""}`}>{pointsMode ? `${fmtPct(customTarget.needed_points)} / ${fmtPct(customTarget.needed_percent)}%` : `${fmtPct(customTarget.needed)}%`}</strong></>
+                : <span className="muted">{!Number.isFinite(Number(targetFinalGrade)) || Number(targetFinalGrade) < 0 ? "Enter a valid target percentage." : pointsMode ? "Enter the total exam points to calculate a target." : "Select an exam category with a weight to calculate a target."}</span>}
+            </div> : null}
+          </div>
         </>
       )}
     </div>
@@ -3207,6 +3277,7 @@ function rankedPointsAssignments(assignments, drop, ratio) {
       .sort((a, b) => (
         (Number(b.earned) / pointsPossibleForAssignment(b))
         - (Number(a.earned) / pointsPossibleForAssignment(a))
+        || String(b.name || "").localeCompare(String(a.name || ""))
       ))
       .slice(0, keep)
   );

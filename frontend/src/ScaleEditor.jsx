@@ -34,8 +34,9 @@ function unusedLetter(rows) {
   return "New";
 }
 
-export function ScaleRowsEditor({ rows, onChange, minimumPassingLetter = "C-", onMinimumPassingLetterChange, allowRemove = true, readOnly = false }) {
+export function ScaleRowsEditor({ rows, onChange, minimumPassingLetter = "C-", onMinimumPassingLetterChange, allowRemove = true, readOnly = false, commitNumbersOnBlur = false, originalRows, originalMinimumPassingLetter }) {
   const [drafts, setDrafts] = useState({});
+  const changed = (index, field) => originalRows && String(rows[index]?.[field] ?? "") !== String(originalRows[index]?.[field] ?? "");
 
   function numericValue(index, field) {
     return drafts[`${index}-${field}`] ?? rows[index][field];
@@ -45,7 +46,7 @@ export function ScaleRowsEditor({ rows, onChange, minimumPassingLetter = "C-", o
     const key = `${index}-${field}`;
     const sanitized = value.replace(/[^\d.]/g, "").replace(/(\..*)\./g, "$1");
     setDrafts((current) => ({ ...current, [key]: sanitized }));
-    if (sanitized !== "") {
+    if (!commitNumbersOnBlur && sanitized !== "") {
       const number = Number(sanitized);
       if (!Number.isNaN(number)) update(index, { [field]: number });
     }
@@ -53,6 +54,11 @@ export function ScaleRowsEditor({ rows, onChange, minimumPassingLetter = "C-", o
 
   function finishNumber(index, field) {
     const key = `${index}-${field}`;
+    const value = drafts[key];
+    if (commitNumbersOnBlur && value !== undefined && value !== "") {
+      const number = Number(value);
+      if (Number.isFinite(number) && number !== Number(rows[index]?.[field])) update(index, { [field]: number });
+    }
     setDrafts((current) => {
       const next = { ...current };
       delete next[key];
@@ -85,13 +91,13 @@ export function ScaleRowsEditor({ rows, onChange, minimumPassingLetter = "C-", o
       {rows.map((row, i) => (
         <div className="scale-grid" key={`${row.letter}-${i}`}>
           <input
-            className="input"
+            className={`input ${changed(i, "letter") ? "speculative-grade" : ""}`}
             value={row.letter}
             aria-label={`Letter ${i + 1}`}
             onChange={(e) => update(i, { letter: e.target.value })}
           />
           <input
-            className="input"
+            className={`input ${changed(i, "min_percent") ? "speculative-grade" : ""}`}
             type="number"
             inputMode="decimal"
             step="0.1"
@@ -99,9 +105,10 @@ export function ScaleRowsEditor({ rows, onChange, minimumPassingLetter = "C-", o
             aria-label={`${row.letter || "Letter"} minimum percent`}
             onChange={(e) => updateNumber(i, "min_percent", e.target.value)}
             onBlur={() => finishNumber(i, "min_percent")}
+            onKeyDown={(event) => { if (commitNumbersOnBlur && event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }}
           />
           <input
-            className="input"
+            className={`input ${changed(i, "quality_points") ? "speculative-grade" : ""}`}
             type="number"
             inputMode="decimal"
             step="0.001"
@@ -109,8 +116,9 @@ export function ScaleRowsEditor({ rows, onChange, minimumPassingLetter = "C-", o
             aria-label={`${row.letter || "Letter"} grade point`}
             onChange={(e) => updateNumber(i, "quality_points", e.target.value)}
             onBlur={() => finishNumber(i, "quality_points")}
+            onKeyDown={(event) => { if (commitNumbersOnBlur && event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); } }}
           />
-          <label className="scale-passing-check" aria-label={`Minimum passing grade ${row.letter || "letter"}`}>
+          <label className={`scale-passing-check ${originalRows && minimumPassingLetter !== originalMinimumPassingLetter && row.letter === minimumPassingLetter ? "speculative-grade" : ""}`} aria-label={`Minimum passing grade ${row.letter || "letter"}`}>
             <input type="checkbox" checked={row.letter === minimumPassingLetter} onChange={() => onMinimumPassingLetterChange?.(row.letter)} />
           </label>
           {allowRemove ? (
@@ -133,7 +141,7 @@ export function ScaleRowsEditor({ rows, onChange, minimumPassingLetter = "C-", o
   );
 }
 
-export function PassFailScaleEditor({ passFail = {}, onChange, allowRemove = true, readOnly = false }) {
+export function PassFailScaleEditor({ passFail = {}, onChange, allowRemove = true, readOnly = false, originalPassFail }) {
   const value = {
     rows: passFail.rows?.length
       ? passFail.rows
@@ -163,8 +171,8 @@ export function PassFailScaleEditor({ passFail = {}, onChange, allowRemove = tru
         <div className="pass-fail-scale-row pass-fail-scale-head muted"><span>Label</span><span>Minimum %</span><span>Minimum Passing Grade</span><span /></div>
         {value.rows.map((row, index) => (
           <div className="pass-fail-scale-row" key={index}>
-            <input className="input" value={row.label} maxLength={8} aria-label={`Pass/fail label ${index + 1}`} onChange={(event) => updateRow(index, { label: event.target.value })} />
-            <input className="input" type="number" min="0" max="100" step="0.1" value={row.min_percent} aria-label={`Minimum percent ${index + 1}`} onChange={(event) => updateRow(index, { min_percent: event.target.value === "" ? "" : Number(event.target.value) })} />
+            <input className={`input ${originalPassFail && row.label !== originalPassFail.rows?.[index]?.label ? "speculative-grade" : ""}`} value={row.label} maxLength={8} aria-label={`Pass/fail label ${index + 1}`} onChange={(event) => updateRow(index, { label: event.target.value })} />
+            <input className={`input ${originalPassFail && Number(row.min_percent) !== Number(originalPassFail.rows?.[index]?.min_percent) ? "speculative-grade" : ""}`} type="number" min="0" max="100" step="0.1" value={row.min_percent} aria-label={`Minimum percent ${index + 1}`} onChange={(event) => updateRow(index, { min_percent: event.target.value === "" ? "" : Number(event.target.value) })} />
             <label className="scale-passing-check" aria-label={`Minimum passing grade ${row.label || "row"}`}>
               <input type="checkbox" checked={Boolean(row.is_passing ?? (index === 0))} onChange={() => onChange({ ...passFail, rows: value.rows.map((item, i) => ({ ...item, is_passing: i === index })) })} />
             </label>

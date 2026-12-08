@@ -9,6 +9,8 @@ import sys
 import threading
 import time
 import urllib.request
+import urllib.parse
+import webbrowser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -35,6 +37,17 @@ DESKTOP_PORT = 18765
 
 
 class DesktopApi:
+    def open_feedback_url(self, url: str) -> dict:
+        from backend.paths import github_repo
+
+        parsed = urllib.parse.urlsplit(url)
+        expected_path = f"/{github_repo().strip('/')}/issues/new"
+        if parsed.scheme != "https" or parsed.netloc != "github.com" or parsed.path != expected_path or parsed.fragment:
+            raise ValueError("Invalid feedback URL")
+        if not webbrowser.open(url, new=2):
+            raise RuntimeError("Could not open the default browser")
+        return {"opened": True}
+
     def save_gradebook_setup(self, filename: str, contents: str) -> dict:
         import webview
 

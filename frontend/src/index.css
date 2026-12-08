@@ -1019,6 +1019,12 @@ a {
   pointer-events: auto;
 }
 
+.speculation-mode .gradebook-header .grade-scale-toggle,
+.speculation-mode .gradebook-header .class-scale-editor,
+.speculation-mode .gradebook-header .class-scale-editor * {
+  pointer-events: auto;
+}
+
 .speculation-mode .gradebook-header .gradebook-semester-link {
   pointer-events: auto;
 }
@@ -2260,7 +2266,7 @@ a {
 .transfer-row-input { width: 100%; min-width: 0; padding: 2px 0; color: inherit; font: inherit; background: transparent; border: 0; border-bottom: 1px solid transparent; outline: none; }
 .transfer-row-input:focus { border-bottom-color: var(--gold); }
 .transfer-course-table { table-layout: fixed; }
-.transfer-course-table th:nth-child(2), .transfer-course-table td:nth-child(2) { width: 7ch; white-space: nowrap; }
+.transfer-course-table th:nth-child(2), .transfer-course-table td:nth-child(2) { width: 92px; white-space: nowrap; }
 .transfer-course-table td:nth-child(2) .transfer-row-input { width: 6ch; }
 .transfer-course-table th:last-child { width: 56px; }
 .transfer-note-input { text-overflow: ellipsis; }
@@ -4532,6 +4538,12 @@ th button.active {
   flex-direction: column;
   gap: 4px;
 }
+
+.exam-custom-target { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin-top: 16px; }
+.exam-custom-target > label { display: flex; flex-direction: column; gap: 4px; }
+.exam-custom-target-input { display: flex; align-items: center; gap: 6px; }
+.exam-custom-target-input .input { width: 90px; }
+.exam-custom-target-result { display: flex; align-items: baseline; gap: 6px; padding-bottom: 10px; }
 
 .exam-cutoff-table {
   table-layout: fixed;

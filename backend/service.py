@@ -1731,7 +1731,7 @@ def serialize_course(
                 "min_percent": row.min_percent,
                 "quality_points": row.quality_points,
             }
-            for row in sorted(course.scale_rows, key=lambda r: -r.min_percent)
+            for row in sorted(course.scale_rows, key=lambda r: r.id)
         ],
         "level_band": course_level_band(course.code),
         "test_category_ids": course_test_category_ids(course),

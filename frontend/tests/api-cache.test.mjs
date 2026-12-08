@@ -3,7 +3,18 @@ import assert from "node:assert/strict";
 import { build } from "esbuild";
 
 const bundle = await build({ entryPoints: ["src/api.js"], bundle: true, platform: "node", format: "esm", write: false, loader: { ".svg": "text" } });
-const { api, termScore, assignmentPercent, gradeFromPercent } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`);
+const { api, termScore, assignmentPercent, gradeFromPercent, examNeededRows, pointsExamNeededRows } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`);
+
+test("custom final targets use the same weighted and points exam calculations", () => {
+  const target = [{ letter: "Target", min_percent: 90, quality_points: 0 }];
+  const weighted = { grading_mode: "weighted", scale: target, categories: [{ id: 1, percent: 80, effective_weight: 0.5 }, { id: 2, percent: null, effective_weight: 0.5 }] };
+  assert.ok(Math.abs(examNeededRows(weighted, 2)[0].needed - 100) < 1e-8);
+  const points = { grading_mode: "points", scale: target, categories: [{ id: 1, assignments: [{ earned: 80, possible: 100 }] }] };
+  const result = pointsExamNeededRows(points, 100)[0];
+  assert.equal(result.needed_points, 100);
+  assert.equal(result.needed_percent, 100);
+  assert.ok(pointsExamNeededRows(points, "").length === 0);
+});
 
 test("score retains fractional units and decimal grades", () => {
   assert.equal(termScore(4.333, 1, 4), 1);

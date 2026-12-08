@@ -1647,6 +1647,27 @@ def test_transfer_semester_and_level_stats(tmp_path):
         teardown()
 
 
+def test_course_scale_keeps_editor_order_and_grades_by_cutoff(tmp_path):
+    client = make_client(tmp_path)
+    try:
+        semester_id = client.get("/api/semesters").json()[0]["id"]
+        course = client.post("/api/courses", json={"semester_id": semester_id, "code": "TEST 101", "credits": 3}).json()
+        rows = [
+            {"letter": "A", "min_percent": 80, "quality_points": 4},
+            {"letter": "B", "min_percent": 90, "quality_points": 3},
+            {"letter": "F", "min_percent": 0, "quality_points": 0},
+        ]
+        response = client.put(f"/api/courses/{course['id']}/scale", json={"rows": rows, "minimum_passing_letter": "B"})
+        assert response.status_code == 200
+        assert [row["letter"] for row in response.json()["scale"]] == ["A", "B", "F"]
+        assert [row["letter"] for row in client.get(f"/api/courses/{course['id']}").json()["scale"]] == ["A", "B", "F"]
+        category = client.post("/api/categories", json={"course_id": course["id"], "name": "Tests", "weight": 1, "aggregation": "average"}).json()
+        client.post("/api/assignments", json={"category_id": category["id"], "score": "95"})
+        assert client.get(f"/api/courses/{course['id']}").json()["letter"] == "B"
+    finally:
+        teardown()
+
+
 def test_exam_impact(tmp_path):
     client = make_client(tmp_path)
     try:

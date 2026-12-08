@@ -1072,6 +1072,10 @@ def update_scale(course_id: int, body: ScaleUpdate, db: Session = Depends(get_db
         rows = normalize_scale(body.rows)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    # Keep the editor's row order while retaining normalized values. Grade
+    # calculation independently sorts by cutoff when evaluating a course.
+    normalized_by_letter = {letter.casefold(): (letter, minimum, gp) for letter, minimum, gp in rows}
+    rows = [normalized_by_letter[row.letter.strip().casefold()] for row in body.rows]
     replace_course_scale(db, course, rows)
     if body.pass_fail is not None:
         pf = normalize_pass_fail(body.pass_fail)
