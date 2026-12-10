@@ -41,6 +41,7 @@ from backend.engine import (
     parse_score,
     preset_payload,
     scale_as_dicts,
+    scale_sort_key,
     scale_rows_from_tuples,
     term_score as calculate_term_score,
     unit_weighted_fumble_delta,
@@ -546,7 +547,7 @@ def primary_scale_profile(db: Session) -> ScaleProfile | None:
 
 
 def profile_rows_as_tuples(profile: ScaleProfile) -> list[tuple[str, float, float]]:
-    rows = sorted(profile.rows, key=lambda row: (-row.min_percent, row.letter))
+    rows = sorted(profile.rows, key=scale_sort_key)
     return [(row.letter, row.min_percent, row.quality_points) for row in rows]
 
 

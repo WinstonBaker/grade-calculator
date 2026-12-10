@@ -1265,6 +1265,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
   const [uninstallChecks, setUninstallChecks] = useState([false, false]);
   const [profileDrafts, setProfileDrafts] = useState({});
   const autoSaveReady = useRef(false);
+  const profileSaveQueue = useRef(Promise.resolve());
   const [newThemeId, setNewThemeId] = useState(null);
   const [newPaletteId, setNewPaletteId] = useState(null);
   const [selectedScaleProfileId, setSelectedScaleProfileId] = useState(null);
@@ -1492,7 +1493,7 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
     }
     const timer = window.setTimeout(async () => {
       try {
-        await Promise.all(
+        const saves =
           Object.entries(profileDrafts).filter(([id, draft]) => {
             const profile = (data.scale_profiles || []).find((item) => String(item.id) === String(id));
             if (!profile || profile.preset_id) return false;
@@ -1501,16 +1502,8 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
               || JSON.stringify(draft.pass_fail) !== JSON.stringify(profile.pass_fail)
               || draft.minimum_passing_letter !== (profile.minimum_passing_letter || "C-")
               || (draft.preset_id || "") !== (profile.preset_id || "");
-          }).map(([id, draft]) =>
-            api.patchScaleProfile(id, {
-              name: draft.name,
-              rows: draft.rows,
-              preset_id: draft.preset_id || null,
-              pass_fail: draft.pass_fail,
-              minimum_passing_letter: draft.minimum_passing_letter,
-            })
-          )
-        );
+          });
+        await Promise.all(saves.map(([id, draft]) => queueProfileSave(id, draft)));
         setError("");
       } catch (err) {
         setError(err.message);
@@ -1721,6 +1714,18 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
       ...current,
       [id]: { ...current[id], ...patch },
     }));
+  }
+
+  function queueProfileSave(id, draft) {
+    const save = profileSaveQueue.current.catch(() => {}).then(() => api.patchScaleProfile(id, {
+      name: draft.name,
+      rows: draft.rows,
+      preset_id: draft.preset_id || null,
+      pass_fail: draft.pass_fail,
+      minimum_passing_letter: draft.minimum_passing_letter,
+    }));
+    profileSaveQueue.current = save;
+    return save;
   }
 
   async function saveProfile(id) {
@@ -2486,6 +2491,11 @@ export default function Settings({ mode = "global", appearance, gradebookName = 
                 <fieldset className="grade-scale-table scale-editor-fields" disabled={Boolean(draft.preset_id)}>
                   <ScaleRowsEditor
                     rows={draft.rows}
+                    onRemove={(rows) => {
+                      const next = { ...draft, rows, preset_id: "", minimum_passing_letter: rows.some((row) => row.letter === draft.minimum_passing_letter) ? draft.minimum_passing_letter : (rows[0]?.letter || "") };
+                      updateProfileDraft(profile.id, next);
+                      queueProfileSave(profile.id, next).then(() => setError("")).catch((err) => setError(err.message));
+                    }}
                     readOnly={Boolean(draft.preset_id)}
                     allowRemove={!draft.preset_id}
                     minimumPassingLetter={draft.minimum_passing_letter}

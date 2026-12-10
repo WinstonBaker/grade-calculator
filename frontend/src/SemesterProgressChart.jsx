@@ -50,9 +50,24 @@ function courseColorsForPrimary(primaryColor) {
     ? available
     : COURSE_COLOR_CANDIDATES.filter((color) => colorDistance(color, primaryColor) >= PRIMARY_COLOR_BUBBLE_RADIUS * 0.65);
   const colors = palette.length ? palette : COURSE_COLOR_CANDIDATES;
-  if (!primary) return colors;
-  const seed = (primary[0] * 31 + primary[1] * 17 + primary[2] * 13) % colors.length;
-  return [...colors.slice(seed), ...colors.slice(0, seed)];
+  const seed = primary ? (primary[0] * 31 + primary[1] * 17 + primary[2] * 13) % colors.length : 0;
+  const remaining = [...colors.slice(seed), ...colors.slice(0, seed)];
+  const ordered = [remaining.shift()];
+  // Pick the candidate furthest from its nearest assigned color. This keeps
+  // existing assignments stable as more classes appear in the chart.
+  while (remaining.length) {
+    let bestIndex = 0;
+    let bestDistance = -1;
+    for (let i = 0; i < remaining.length; i += 1) {
+      const distance = Math.min(...ordered.map((color) => colorDistance(remaining[i], color)));
+      if (distance > bestDistance) {
+        bestIndex = i;
+        bestDistance = distance;
+      }
+    }
+    ordered.push(remaining.splice(bestIndex, 1)[0]);
+  }
+  return ordered;
 }
 
 function mmdd(iso) {

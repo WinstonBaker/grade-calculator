@@ -1572,6 +1572,20 @@ def test_scale_profile_crud_and_course_apply(tmp_path):
         teardown()
 
 
+def test_custom_scale_removed_letter_stays_deleted_on_reload(tmp_path):
+    client = make_client(tmp_path)
+    try:
+        profile = client.post("/api/scale-profiles", json={}).json()
+        remaining = [row for row in profile["rows"] if row["letter"] != "A+"]
+        response = client.patch(f"/api/scale-profiles/{profile['id']}", json={"rows": remaining, "minimum_passing_letter": "C-", "preset_id": None})
+        assert response.status_code == 200
+        profiles = client.get("/api/gpa").json()["scale_profiles"]
+        reloaded = next(item for item in profiles if item["id"] == profile["id"])
+        assert all(row["letter"] != "A+" for row in reloaded["rows"])
+    finally:
+        teardown()
+
+
 def test_identical_school_presets_keep_selected_name(tmp_path):
     client = make_client(tmp_path)
     try:

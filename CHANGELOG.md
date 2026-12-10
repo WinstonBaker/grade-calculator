@@ -1,5 +1,10 @@
 # Changelog
 
+## v2.4.5
+
+- Fixed grade progression refresh and improved chart color separation.
+- Improved custom grade scale deletion persistence and ordering for tied cutoffs.
+
 ## v2.4.4
 
 - Fixed macOS update backups and opening feedback in the default browser.

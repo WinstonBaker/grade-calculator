@@ -230,6 +230,15 @@ def _row_parts(row) -> tuple[str, float, float]:
     return str(letter), float(minimum), float(qp)
 
 
+def scale_sort_key(row) -> tuple:
+    """Sort by cutoff, with plus, plain, then minus for tied letter grades."""
+    letter, minimum, _ = _row_parts(row)
+    label = letter.strip().casefold()
+    suffix = label[-1:] if label.endswith(("+", "-")) else ""
+    base = label[:-1] if suffix else label
+    return (-minimum, base, {"+": 0, "": 1, "-": 2}[suffix], label)
+
+
 def normalize_scale(rows) -> list[tuple[str, float, float]]:
     """Validate and sort a grade scale high-to-low by cutoff."""
     parsed: list[tuple[str, float, float]] = []
@@ -246,7 +255,7 @@ def normalize_scale(rows) -> list[tuple[str, float, float]]:
             raise ValueError(f"Duplicate letter {letter}")
         seen.add(key)
         parsed.append((letter, minimum, round(qp, 3)))
-    parsed.sort(key=lambda item: (-item[1], item[0]))
+    parsed.sort(key=scale_sort_key)
     return parsed
 
 

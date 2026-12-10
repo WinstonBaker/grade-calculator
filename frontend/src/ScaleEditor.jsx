@@ -34,7 +34,7 @@ function unusedLetter(rows) {
   return "New";
 }
 
-export function ScaleRowsEditor({ rows, onChange, minimumPassingLetter = "C-", onMinimumPassingLetterChange, allowRemove = true, readOnly = false, commitNumbersOnBlur = false, originalRows, originalMinimumPassingLetter }) {
+export function ScaleRowsEditor({ rows, onChange, onRemove, minimumPassingLetter = "C-", onMinimumPassingLetterChange, allowRemove = true, readOnly = false, commitNumbersOnBlur = false, originalRows, originalMinimumPassingLetter }) {
   const [drafts, setDrafts] = useState({});
   const changed = (index, field) => originalRows && String(rows[index]?.[field] ?? "") !== String(originalRows[index]?.[field] ?? "");
 
@@ -72,7 +72,8 @@ export function ScaleRowsEditor({ rows, onChange, minimumPassingLetter = "C-", o
 
   function remove(index) {
     if (rows.length <= 1) return;
-    onChange(rows.filter((_, i) => i !== index));
+    const nextRows = rows.filter((_, i) => i !== index);
+    (onRemove || onChange)(nextRows);
   }
 
   function add() {

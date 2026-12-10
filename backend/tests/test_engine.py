@@ -684,6 +684,16 @@ def test_normalize_scale_sorts_and_rejects_duplicates():
         assert "Duplicate" in str(exc)
 
 
+def test_scale_sort_orders_plus_before_plain_and_minus_when_cutoffs_tie():
+    rows = normalize_scale([("B", 80, 3), ("A", 90, 4), ("B-", 80, 2.7), ("A-", 90, 3.7), ("B+", 80, 3.3), ("A+", 90, 4.3)])
+    assert [letter for letter, _, _ in rows] == ["A+", "A", "A-", "B+", "B", "B-"]
+
+    from types import SimpleNamespace
+    from backend.service import profile_rows_as_tuples
+    profile = SimpleNamespace(rows=[SimpleNamespace(letter=letter, min_percent=minimum, quality_points=gp) for letter, minimum, gp in reversed(rows)])
+    assert profile_rows_as_tuples(profile) == rows
+
+
 def test_unc_scale_has_no_a_plus():
     scale = scale_rows_from_tuples(next(p["rows"] for p in SCALE_PRESETS if p["id"] == "unc"))
     letter, gp = letter_from_percent(98, scale)

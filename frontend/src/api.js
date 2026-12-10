@@ -15,6 +15,7 @@ function cloneResponse(value) {
 
 function isCacheableGet(path) {
   const pathname = path.split("?", 1)[0];
+  if (/^\/api\/semesters\/\d+\/snapshots(?:\/|$)/.test(pathname)) return false;
   return /^\/api\/(meta|semesters|courses|gpa|academic-years)(?:\/|$)/.test(pathname);
 }
 
@@ -163,7 +164,7 @@ export const api = {
   createScaleProfile: (body = {}, gradebookId = null) =>
     req(`/api/scale-profiles${gradebookId ? `?gradebook_id=${encodeURIComponent(gradebookId)}` : ""}`, { method: "POST", headers, body: JSON.stringify(body) }),
   patchScaleProfile: (id, body, gradebookId = null) =>
-    req(`/api/scale-profiles/${id}${gradebookId ? `?gradebook_id=${encodeURIComponent(gradebookId)}` : ""}`, { method: "PATCH", headers, body: JSON.stringify(body) }),
+    req(`/api/scale-profiles/${id}${gradebookId ? `?gradebook_id=${encodeURIComponent(gradebookId)}` : ""}`, { method: "PATCH", headers, body: JSON.stringify(body), keepalive: true }),
   deleteScaleProfile: (id) => req(`/api/scale-profiles/${id}`, { method: "DELETE" }),
   createCategory: (body) => req("/api/categories", { method: "POST", headers, body: JSON.stringify(body) }),
   patchCategory: (id, body) => req(`/api/categories/${id}`, { method: "PATCH", headers, body: JSON.stringify(body) }),

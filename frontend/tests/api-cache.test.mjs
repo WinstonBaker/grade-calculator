@@ -64,6 +64,31 @@ test("does not cache a course read made while a save is in progress", async () =
   assert.equal(reads, 2);
 });
 
+test("snapshot reads reflect recordings, edits and deletions without clearing other cached data", async () => {
+  let snapshots = [];
+  let semesterReads = 0;
+  globalThis.fetch = async (path, options = {}) => {
+    const method = options.method || "GET";
+    if (path === "/api/semesters") semesterReads++;
+    else if (path.startsWith("/api/semesters/24680/snapshots")) {
+      if (method === "POST") snapshots = [{ id: 1, value: 90 }];
+      if (method === "PATCH") snapshots = [{ id: 1, value: 95 }];
+      if (method === "DELETE") snapshots = [];
+    }
+    return { ok: true, status: 200, json: async () => path === "/api/semesters" ? [] : snapshots };
+  };
+  await api.semesters();
+  assert.deepEqual(await api.semesterSnapshots(24680), []);
+  await api.recordSemesterSnapshot(24680);
+  assert.equal((await api.semesterSnapshots(24680))[0].value, 90);
+  await api.patchSemesterSnapshot(24680, 1, {});
+  assert.equal((await api.semesterSnapshots(24680))[0].value, 95);
+  await api.deleteSemesterSnapshots(24680, { ids: [1] });
+  assert.deepEqual(await api.semesterSnapshots(24680), []);
+  await api.semesters();
+  assert.equal(semesterReads, 1);
+});
+
 test("weighted speculation keeps exact fractional scores at grade cutoffs", () => {
   const testGrade = assignmentPercent({ earned: 56, possible: 60 });
   const testAverage = (testGrade + 100) / 2;
