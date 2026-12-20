@@ -4,8 +4,8 @@ import { readFile } from "node:fs/promises";
 import { build } from "esbuild";
 
 const source = await readFile("src/Gradebook.jsx", "utf8");
-const bundle = await build({ stdin: { contents: `${source}\nexport { speculativeCourseFromScores, trueGradeFromCourse };`, resolveDir: `${process.cwd()}/src`, loader: "jsx", sourcefile: "Gradebook.jsx" }, bundle: true, platform: "node", format: "esm", write: false, loader: { ".svg": "text" } });
-const { speculativeCourseFromScores, trueGradeFromCourse } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`);
+const bundle = await build({ stdin: { contents: `${source}\nexport { speculativeCourseFromScores, trueGradeFromCourse, courseHeroOverrideState };`, resolveDir: `${process.cwd()}/src`, loader: "jsx", sourcefile: "Gradebook.jsx" }, bundle: true, platform: "node", format: "esm", write: false, loader: { ".svg": "text" } });
+const { speculativeCourseFromScores, trueGradeFromCourse, courseHeroOverrideState } = await import(`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`);
 
 test("weighted points categories use total points, including existing grades", () => {
   const course = { grading_mode: "weighted", bonus_mode: "none", categories: [{ id: 1, aggregation: "points_ratio", weight: 1, assignments: [{ id: 1, earned: 50, possible: 100 }, { id: 2, earned: 8, possible: 10 }] }] };
@@ -35,4 +35,32 @@ test("speculative cutoffs and rounding change the projected grade without changi
   const changedScale = course.scale.map((row) => row.letter === "A" ? { ...row, min_percent: 89 } : row);
   assert.equal(trueGradeFromCourse({ ...course, scale: changedScale }).letter, "A");
   assert.equal(course.scale[0].min_percent, 90);
+});
+
+
+test("saved grade overrides remain visible when speculation starts and after projected scores change", () => {
+  const course = { credit_mode: "letter", gp_override: 4.333, letter: "A+", quality_points: 4.333, score: 3 };
+  const natural = { letter: "A", qualityPoints: 4, score: 0 };
+  const initial = courseHeroOverrideState(course, natural, { speculationMode: true, speculationPreview: false, hypotheticalOverride: null });
+  assert.equal(initial.savedActive, true);
+  assert.equal(initial.showOverride, true);
+  assert.equal(initial.showSavedReference, false);
+  const changed = courseHeroOverrideState(course, natural, { speculationMode: true, speculationPreview: true, hypotheticalOverride: null });
+  assert.equal(changed.showOverride, false);
+  assert.equal(changed.showSavedReference, true);
+  const cleared = courseHeroOverrideState(course, natural, { speculationMode: true, speculationPreview: false, hypotheticalOverride: { gp_override: null, letter: "A" } });
+  assert.equal(cleared.showOverride, false);
+  assert.equal(cleared.showSavedReference, true);
+  const replaced = courseHeroOverrideState(course, natural, { speculationMode: true, speculationPreview: true, hypotheticalOverride: { gp_override: 3, letter: "B" } });
+  assert.equal(replaced.hypotheticalActive, true);
+  assert.equal(replaced.showSavedReference, true);
+  assert.equal(course.gp_override, 4.333);
+});
+
+test("pass/fail overrides also remain visible as saved references", () => {
+  const course = { credit_mode: "pass_fail", pass_fail_override: "S", letter: "S" };
+  const natural = { letter: "U" };
+  assert.equal(courseHeroOverrideState(course, natural, { speculationMode: true, speculationPreview: false }).savedActive, true);
+  assert.equal(courseHeroOverrideState(course, natural, { speculationMode: true, speculationPreview: true }).showSavedReference, true);
+  assert.equal(courseHeroOverrideState(course, natural, { speculationMode: true, speculationPreview: true, hypotheticalOverride: { pass_fail_override: "S" } }).showSavedReference, false);
 });

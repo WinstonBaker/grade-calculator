@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.4.6
+
+- Added persistent Class Guess planning with named, collapsible groups, editable class credits and letter grades, and per-group GPA and score summaries.
+- Kept Credit Guess available and streamlined automatic saving and the planning table.
+- Improved semester fumble summaries and preserved saved grade overrides during speculation.
+- Allowed semester overrides to be cleared hypothetically without changing saved grades.
+
 ## v2.4.5
 
 - Fixed grade progression refresh and improved chart color separation.

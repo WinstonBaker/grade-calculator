@@ -1040,6 +1040,26 @@ function courseHasOverride(course, trueGrade) {
   );
 }
 
+// Speculative assignment/cutoff edits continue to use their natural projection.
+// Keep the persisted override visible as a reference whenever it is not the
+// effective grade; explicitly selected hypothetical overrides remain separate.
+function courseHeroOverrideState(course, trueGrade, { speculationMode, speculationPreview, hypotheticalOverride }) {
+  const passFail = course.credit_mode === "pass_fail";
+  const overrideValue = (value) => passFail ? value?.pass_fail_override : value?.gp_override;
+  const savedOverride = overrideValue(course) != null;
+  const savedActive = !speculationMode ? courseHasOverride(course, trueGrade)
+    : savedOverride && !speculationPreview && !hypotheticalOverride;
+  const hypotheticalActive = speculationMode && hypotheticalOverride != null && overrideValue(hypotheticalOverride) != null;
+  return {
+    savedActive,
+    hypotheticalActive,
+    showOverride: savedActive || hypotheticalActive,
+    showSavedReference: speculationMode && savedOverride && !savedActive && (
+      !hypotheticalActive || valuesDiffer(overrideValue(course), overrideValue(hypotheticalOverride))
+    ),
+  };
+}
+
 function GradeHeroMeta({ letter, qualityPoints, score, showScore, struck = false, overrideLabel = false, tone = "", isPassFail = false, showPassFailMetrics = false, speculative = false, rank, settingsTileRef, animateGrade }) {
   const showMetrics = !isPassFail || showPassFailMetrics;
   const badgeClass = `letter letter-hero-circle ${struck ? "is-struck-letter" : tone || letterClass(letter)} ${speculative ? "speculative-grade" : ""}`.trim();
@@ -1061,7 +1081,7 @@ function GradeHeroMeta({ letter, qualityPoints, score, showScore, struck = false
             Score: <span className="mono">{fmtScore(score)}</span>
           </span>
         ) : null}
-        {overrideLabel ? <span className="grade-hero-override-label">Override</span> : null}
+        {overrideLabel ? <span className="grade-hero-override-label">{overrideLabel === true ? "Override" : overrideLabel}</span> : null}
       </div>
     </div>
   );
@@ -1665,23 +1685,30 @@ export default function Gradebook({ onChange, colorAssignmentGrades = true, flag
   const gradeOverrideSet = course.credit_mode === "pass_fail"
     ? course.pass_fail_override != null
     : course.gp_override != null;
-  const showOverride = hasOverride && !speculationMode;
   const hypotheticalOverride = speculationMode && speculationOverride !== undefined ? previewCourse(displayCourse, { override: speculationOverride }, targetGp) : null;
-  const displayedLetter = hypotheticalOverride ? hypotheticalOverride.letter : speculationMode ? trueGrade.letter : course.letter;
+  const { savedActive, hypotheticalActive, showOverride, showSavedReference } = courseHeroOverrideState(course, trueGrade, {
+    speculationMode, speculationPreview, hypotheticalOverride,
+  });
+  const displayedLetter = hypotheticalOverride ? hypotheticalOverride.letter : savedActive || !speculationMode ? course.letter : trueGrade.letter;
+  const displayedGradeTone = hypotheticalOverride ? courseGradeClass(hypotheticalOverride)
+    : savedActive || !speculationMode ? courseGradeClass(course)
+    : displayCourse.credit_mode === "pass_fail" ? courseGradeClass(actualGradeCourse) : letterClass(trueGrade.letter);
   const displayedLetterRank = displayCourse.credit_mode === "pass_fail"
     ? null
     : displayCourse.scale?.find((row) => row.letter === displayedLetter)?.min_percent;
-  const showFailingPassFailMetrics = !speculationPreview && passFailGradeAffectsGpa(displayCourse, displayCourse.letter);
+  const showFailingPassFailMetrics = hypotheticalOverride || savedActive
+    ? passFailGradeAffectsGpa(hypotheticalOverride || course, displayedLetter)
+    : !speculationPreview && passFailGradeAffectsGpa(displayCourse, displayCourse.letter);
   const pctLetter = hasOverride ? course.letter : trueGrade.letter || course.letter;
   const actualGradeTone = displayCourse.credit_mode === "pass_fail"
     ? courseGradeClass(actualGradeCourse)
     : letterClass(trueGrade.letter);
   const pctTone = speculationMode
-    ? actualGradeTone
+    ? (savedActive ? courseGradeClass(course) : actualGradeTone)
     : displayCourse.credit_mode === "pass_fail" ? courseGradeClass(displayCourse) : letterClass(pctLetter);
   const flaggedItems = flaggedAssignmentsForCourse(course, flags);
-  const speculationLetter = hypotheticalOverride ? hypotheticalOverride.letter || "—" : trueGrade.letter || course.letter || "—";
-  const speculationTone = hypotheticalOverride ? courseGradeClass(hypotheticalOverride) : actualGradeTone;
+  const speculationLetter = displayedLetter || "—";
+  const speculationTone = displayedGradeTone;
   const speculationSummary = {
     letter: speculationLetter,
     percentText: fmtPct(displayCoursePercent),
@@ -1966,15 +1993,29 @@ export default function Gradebook({ onChange, colorAssignmentGrades = true, flag
                 qualityPoints={hypotheticalOverride ? hypotheticalOverride.quality_points : showOverride || displayCourse.credit_mode === "pass_fail" ? displayCourse.quality_points : trueGrade.qualityPoints}
                 score={hypotheticalOverride ? hypotheticalOverride.score : showOverride || displayCourse.credit_mode === "pass_fail" ? displayCourse.score : trueGrade.score}
                 showScore={showScore}
-                tone={speculationMode ? actualGradeTone : courseGradeClass(course)}
+                tone={displayedGradeTone}
                 isPassFail={displayCourse.credit_mode === "pass_fail"}
                 showPassFailMetrics={showFailingPassFailMetrics}
-                overrideLabel={showOverride}
+                overrideLabel={hypotheticalActive ? "Speculative override" : savedActive}
                 speculative={speculationPreview || Boolean(hypotheticalOverride)}
                 rank={displayedLetterRank}
                 settingsTileRef={settingsTileRef}
                 animateGrade={!speculationMode && !gradeOverrideSet}
               />
+              {showSavedReference ? (
+                <GradeHeroMeta
+                  key={`${course.id}-saved-override`}
+                  letter={course.letter}
+                  qualityPoints={course.quality_points}
+                  score={course.score}
+                  showScore={showScore}
+                  tone={courseGradeClass(course)}
+                  isPassFail={course.credit_mode === "pass_fail"}
+                  showPassFailMetrics={passFailGradeAffectsGpa(course, course.letter)}
+                  overrideLabel="Saved override"
+                  animateGrade={false}
+                />
+              ) : null}
               {percentSummary ? (
                 <PercentSummary
                   summary={percentSummary}

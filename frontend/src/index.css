@@ -7452,6 +7452,236 @@ input[type="number"]::-webkit-outer-spin-button {
   padding: 12px 0;
 }
 
+.future-guess-head {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.future-guess-modes {
+  flex-shrink: 0;
+  gap: 6px;
+}
+
+.class-guess-list {
+  padding-top: 12px;
+  margin-bottom: 14px;
+}
+
+.class-guess-group-toolbar {
+  padding: 2px 0 0;
+}
+
+.class-guess-empty {
+  padding: 12px 0 18px;
+}
+
+.class-guess-group {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+  margin-bottom: 9px;
+}
+
+.class-guess-group-head {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  background: var(--bg-hover);
+}
+
+.class-guess-collapse {
+  flex: 0 0 26px;
+  min-width: 26px;
+  height: 27px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  font-size: 1.2rem;
+  line-height: 1;
+}
+
+.class-guess-collapse span {
+  display: inline-block;
+}
+
+.class-guess-collapse.expanded span {
+  transform: rotate(90deg);
+}
+
+.class-guess-group-label {
+  flex: 1 1 8rem;
+  min-width: 4rem;
+  width: 100%;
+  padding: 5px 7px;
+  font-weight: 600;
+  background: transparent;
+  border-color: transparent;
+}
+
+.class-guess-group-label:hover,
+.class-guess-group-label:focus {
+  border-color: var(--line);
+}
+
+.class-guess-group-metrics {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 0 0 auto;
+  gap: clamp(8px, 1.6vw, 24px);
+  margin-right: clamp(8px, 2vw, 26px);
+}
+
+.class-guess-group-metric {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  white-space: nowrap;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.class-guess-group-metric b {
+  color: var(--text);
+  font-size: 0.86rem;
+  font-weight: 600;
+}
+
+.class-guess-group-metric .signed-number {
+  min-width: 0;
+}
+
+.class-guess-group-metric .signed-number-sign {
+  position: static;
+  width: auto;
+  margin-right: 0;
+}
+
+.class-guess-group-metric b.pos { color: var(--score-positive, var(--grade-ap, var(--green))); }
+.class-guess-group-metric b.neg { color: var(--score-negative, var(--grade-f, var(--red))); }
+
+.class-guess-group-body {
+  border-top: 1px solid var(--line);
+  padding: 2px 10px 10px;
+}
+
+.class-guess-table {
+  width: 100%;
+  table-layout: fixed;
+}
+
+.class-guess-table th {
+  font-size: 0.72rem;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.class-guess-table th,
+.class-guess-table td {
+  padding: 5px 7px;
+  vertical-align: middle;
+}
+
+.class-guess-table th:first-child,
+.class-guess-table td:first-child {
+  width: 36%;
+}
+
+.class-guess-table th:nth-child(2),
+.class-guess-table td:nth-child(2) {
+  width: 20%;
+  text-align: center;
+}
+
+.class-guess-table th:nth-child(3),
+.class-guess-table td:nth-child(3) {
+  text-align: left;
+}
+
+.class-guess-table.has-weights th:nth-child(4),
+.class-guess-table.has-weights td:nth-child(4) {
+  width: 18%;
+}
+
+.class-guess-table th:last-child,
+.class-guess-table td:last-child {
+  width: 2.5rem;
+  text-align: right;
+}
+
+.class-guess-name,
+.class-guess-credits,
+.class-guess-grade,
+.class-guess-weight {
+  width: 100%;
+  min-width: 0;
+  padding: 3px 4px;
+  background: transparent;
+  border-color: transparent;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.class-guess-table :is(input, select):hover {
+  border-bottom-color: var(--line);
+}
+
+.class-guess-table :is(input, select):focus {
+  border-color: transparent;
+  border-bottom-color: var(--gold);
+  box-shadow: none;
+}
+
+.class-guess-name { max-width: 13rem; }
+.class-guess-grade { max-width: 10rem; }
+.class-guess-weight { max-width: 8rem; }
+
+.class-guess-credits {
+  width: 4rem;
+  max-width: 100%;
+  text-align: center;
+  font-family: "IBM Plex Mono", monospace;
+}
+
+.class-guess-remove {
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  display: inline-grid;
+  place-items: center;
+  line-height: 1;
+}
+
+.class-guess-add {
+  margin-top: 8px;
+}
+
+.class-guess-notice {
+  font-size: 0.78rem;
+  margin: 5px 0 10px;
+}
+
+.class-guess-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .class-guess-group-head { flex-wrap: wrap; }
+  .class-guess-group-metrics { order: 4; flex: 1 1 100%; justify-content: flex-start; padding-left: 35px; flex-wrap: wrap; }
+  .class-guess-group-metrics { margin-right: 0; }
+  .class-guess-table { min-width: 360px; }
+  .class-guess-table.has-weights { min-width: 490px; }
+}
+
 .guess-grid th {
   font-size: 0.72rem;
   letter-spacing: 0.08em;
@@ -8772,6 +9002,25 @@ tbody tr {
 .fumbles-panel {
   position: relative;
   z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-areas: "title summary" "description summary" "entry summary" "table table";
+  align-items: start;
+  column-gap: 20px;
+}
+
+.fumbles-panel > h2 { grid-area: title; }
+.fumbles-panel > p { grid-area: description; }
+.fumbles-panel > .fumble-entry-row { grid-area: entry; }
+.fumbles-panel > .fumble-table { grid-area: table; }
+.fumbles-panel > .fumble-adjusted { grid-area: summary; justify-self: end; }
+
+@media (max-width: 1050px) {
+  .fumbles-panel {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "title" "description" "summary" "entry" "table";
+  }
+  .fumbles-panel > .fumble-adjusted { justify-self: start; margin-bottom: 14px; }
 }
 
 .gpa-planning-panels {
@@ -9032,7 +9281,7 @@ tbody tr {
   outline: none;
 }
 
-.fumble-semester-head th {
+.fumble-semester-head :is(th, td) {
   padding-top: 14px;
   padding-bottom: 4px;
   border-top: 1px solid var(--line);
@@ -9044,12 +9293,12 @@ tbody tr {
   background: transparent;
 }
 
-.fumble-table tbody:first-of-type .fumble-semester-head th {
+.fumble-table tbody:first-of-type .fumble-semester-head :is(th, td) {
   padding-top: 8px;
 }
 
 .fumble-adjusted {
-  margin-top: 28px;
+  margin-top: 0;
 }
 
 .fumble-adjusted > .label {
@@ -10529,6 +10778,7 @@ tbody tr {
 /* While exploring a semester scenario, only grade overrides remain editable. */
 .semester-speculation-mode :is(button, input, select, textarea) { pointer-events: none; }
 .semester-speculation-mode select.override-select { pointer-events: auto; }
+.semester-speculation-mode .clear-semester-overrides { pointer-events: auto; }
 
 .numeric-override-marker {
   position: relative;

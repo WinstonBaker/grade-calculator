@@ -1091,6 +1091,89 @@ def test_fixed_unit_score_is_used_by_course_term_summary_fumble_and_future_guess
         teardown()
 
 
+def test_future_class_guess_persists_by_gradebook_and_keeps_credit_guess_separate(tmp_path):
+    client = make_client(tmp_path)
+    try:
+        query = "?gradebook_id=gradebook-2"
+        semester = client.post("/api/semesters" + query, json={"year": 2026, "season": "fall"})
+        assert semester.status_code == 200
+        semester_id = semester.json()["id"]
+        created = client.post("/api/courses" + query, json={
+            "semester_id": semester_id, "code": "CURRENT 101", "credits": 3, "gp_override": 4.0,
+        })
+        assert created.status_code == 200
+        groups = [
+            {"id": "fall", "label": "Fall 2027", "collapsed": True, "classes": [
+                {"id": "a", "label": "MA 505", "credits": 3, "letter": "A+"},
+                {"id": "b", "label": "MA 516", "credits": 1, "letter": "A-"},
+                {"id": "c", "label": "Yet to guess", "credits": 2, "letter": ""},
+            ]},
+            {"id": "spring", "label": "Spring 2028", "classes": [
+                {"id": "d", "label": "EC 451", "credits": 2, "letter": "B+"},
+            ]},
+        ]
+        saved = {"1": {"A+": 2}, "mode": "class", "class_groups": groups}
+        response = client.patch("/api/settings" + query, json={"future_guess": saved})
+        assert response.status_code == 200
+        future = client.get("/api/gpa" + query).json()["future_guess"]
+        assert future["mode"] == "class"
+        assert future["grid"]["1"] == {"A+": 2}
+        assert future["class_groups"][0]["collapsed"] is True
+        assert future["class_groups"][0]["label"] == "Fall 2027"
+        assert future["class_groups"][0]["classes"][2]["letter"] == ""
+        assert future["extra_credits"] == 6
+        assert future["delta_score"] == -2
+        assert future["adjusted_credits"] == 9
+        assert future["adjusted_gpa"] == pytest.approx((12 + 3*4.333 + 3.667 + 2*3.333)/9)
+        assert future["credit_summary"]["extra_credits"] == 2
+        assert future["credit_summary"]["delta_score"] == 2
+        assert client.get("/api/gpa?gradebook_id=gradebook-1").json()["future_guess"]["class_groups"] == []
+
+        saved["mode"] = "credit"
+        switched = client.patch("/api/settings" + query, json={"future_guess": saved}).json()["future_guess"]
+        assert switched["extra_credits"] == 2
+        assert switched["class_summary"]["extra_credits"] == 6
+        assert switched["class_groups"][0]["classes"][0]["label"] == "MA 505"
+
+        # Clearing credit guesses and deleting a planned class must leave the rest of the class plan intact.
+        del saved["1"]
+        saved["mode"] = "class"
+        groups[0]["classes"].pop(1)
+        deleted = client.patch("/api/settings" + query, json={"future_guess": saved}).json()["future_guess"]
+        assert deleted["grid"] == {}
+        assert deleted["extra_credits"] == 5
+        assert len(deleted["class_groups"][0]["classes"]) == 2
+        assert deleted["class_groups"][1]["label"] == "Spring 2028"
+    finally:
+        teardown()
+
+
+def test_class_guess_uses_class_basis_and_weighted_gpa_cap(tmp_path):
+    client = make_client(tmp_path)
+    try:
+        response = client.patch("/api/settings", json={
+            "gpa_basis": "classes", "gpa_cap": 4.0,
+            "gpa_weight_tags": [
+                {"id": "unweighted", "name": "CP", "boost": 0},
+                {"id": "honors", "name": "Honors", "boost": 0.5},
+            ],
+            "future_guess": {"mode": "class", "class_groups": [{"id": "g", "label": "Next year", "classes": [
+                {"id": "a", "label": "Math", "credits": 3, "letter": "A+", "weight_tag": "honors"},
+                {"id": "b", "label": "English", "credits": 1, "letter": "B+"},
+                {"id": "c", "label": "Unplanned", "credits": None, "letter": "A"},
+            ]}]},
+        })
+        assert response.status_code == 200
+        future = response.json()["future_guess"]
+        assert future["extra_credits"] == 2
+        assert future["delta_score"] == -1
+        assert future["adjusted_gpa"] == pytest.approx((4.333 + 3.333) / 2)
+        assert future["adjusted_wgpa"] == pytest.approx((4.5 + 3.333) / 2)
+        assert future["class_groups"][0]["classes"][2]["credits"] is None
+    finally:
+        teardown()
+
+
 def test_high_school_score_uses_unweighted_gpa_with_weighted_classes(tmp_path):
     client = make_client(tmp_path)
     try:

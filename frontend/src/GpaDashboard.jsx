@@ -6,6 +6,7 @@ import { useAnimatedNumber } from "./useAnimatedNumber";
 import { ExamImpactStats } from "./ExamImpact.jsx";
 import { TERM_SEQUENCE, semesterSortValue, sortSemesters } from "./seasons.js";
 import { buildCourseDisplayCodes } from "./courseNames.js";
+import FutureGuessPanel from "./FutureGuessPanel.jsx";
 
 function AnimatedValue({ value, format, animationFormat = format, integerFrames = false }) {
   const animated = useAnimatedNumber(value, 600, { integerFrames });
@@ -19,15 +20,7 @@ const fmtUnitValue = (value) => {
   const text = Number(number.toFixed(3)).toString();
   return text.replace(/^(-?)0\./, "$1.");
 };
-const fmtGuessCount = (value) => {
-  if (value == null || value === "") return "";
-  if (typeof value === "string" && value.trim().endsWith(".")) {
-    return value.replace(/^(-?)0\./, "$1.");
-  }
-  const number = Number(value);
-  if (!Number.isFinite(number)) return "";
-  return Number(number.toFixed(3)).toString().replace(/^(-?)0\./, "$1.");
-};
+
 
 function isGradedCreditSummaryCourse(course) {
   if (!course || course.gp_override === -1) return false;
@@ -88,7 +81,7 @@ function fumblesBySemester(terms, fumbles, highSchoolMode = false, periodGroups 
       const group = periodByCourseId.get(String(row.course_id)) || periodBySemesterId.get(String(row.semester_id));
       const key = group?.id || `semester-${row.semester_id}`;
       const current = byPeriod.get(key) || {
-        term: { id: key, name: group?.name || row.semester_name || "Other" },
+        term: group || { id: key, name: row.semester_name || "Other" },
         rows: [],
         order: group ? periodOrder.get(group.id) : Number.MAX_SAFE_INTEGER,
       };
@@ -108,6 +101,36 @@ function fumblesBySemester(terms, fumbles, highSchoolMode = false, periodGroups 
     groups.push({ term: { id: "other", name: "Other" }, rows: leftover });
   }
   return groups;
+}
+
+function fumbleSemesterSummary(group, data, highSchoolMode = false) {
+  const cap = data.gpa_cap == null ? null : Number(data.gpa_cap);
+  const capGpa = (value) => value == null ? null : cap == null || !Number.isFinite(cap) ? value : Math.min(value, cap);
+  const periodClasses = highSchoolMode
+    ? (data.overall_classes || []).filter((item) => String(item.period) === String(group.term.period_key))
+    : [];
+  const graded = highSchoolMode
+    ? periodClasses.filter((item) => item.quality_points != null)
+    : (group.term.courses || []).filter((course) => course.quality_points != null && course.gp_override !== -1 && (course.credit_mode !== "pass_fail" || (course.pass_fail?.fail_affects_gpa && passFailGradeIsFailing(course, course.pass_fail_override ?? course.letter))));
+  const unitsOf = (item) => highSchoolMode ? Number(item.units) || 0 : data.gpa_basis === "classes" ? 1 : Number(item.credits) || 0;
+  let units = graded.reduce((sum, item) => sum + unitsOf(item), 0);
+  let points = graded.reduce((sum, item) => sum + unitsOf(item) * Number(highSchoolMode ? item.quality_points : item.base_quality_points ?? item.quality_points), 0);
+  const actual = units > 0 ? capGpa(points / units) : null;
+  let scoreDelta = 0;
+  for (const row of group.rows) {
+    const source = (data.terms || []).flatMap((term) => term.courses || []).find((course) => String(course.id) === String(row.course_id));
+    const overall = highSchoolMode && source
+      ? periodClasses.find((item) => String(item.code || "").trim().toLowerCase() === String(source.code || "").trim().toLowerCase())
+      : null;
+    const weight = highSchoolMode ? Number(overall?.units) || 0 : data.gpa_basis === "classes" ? 1 : Number(row.credits) || 0;
+    const before = row.did_get == null ? null : Number(row.did_get);
+    const after = row.should_have_been_gp == null ? null : Number(row.should_have_been_gp);
+    if (before != null) { units -= weight; points -= weight * before; }
+    if (after != null) { units += weight; points += weight * after; }
+    scoreDelta += (after == null ? 0 : termScore(after, weight, data.target_gp) || 0)
+      - (before == null ? 0 : termScore(before, weight, data.target_gp) || 0);
+  }
+  return { actual, adjusted: units > 1e-9 ? capGpa(points / units) : null, scoreDelta: Number(scoreDelta.toFixed(6)) };
 }
 
 function FumbleCourseSelect({ terms, fumbles, value, onChange, highSchoolMode = false, periodGroups = [], overallClasses = [], scale = [], semesterTitles = [] }) {
@@ -286,7 +309,6 @@ function FumbleCourseSelect({ terms, fumbles, value, onChange, highSchoolMode = 
 const fmtAnimatedCredits = (value) => (value == null ? "—" : Number(Number(value).toFixed(2)));
 
 const FALLBACK_LETTERS = ["A+", "A", "A-", "B+", "B", "B-", "C+", "C", "C-"];
-const CREDITS = [1, 2, 3, 4];
 const GRADE_SORT_KEYS = new Set(["letter", "gpa"]);
 
 function highSchoolScoreForTerms(terms, targetGp = 4) {
@@ -2082,10 +2104,16 @@ function FumblesPanel({ data, showScore, weightedGpa = false, fumbleCourse, setF
             <th />
           </tr>
         </thead>
-        {fumblesBySemester(data.terms, data.fumbles, highSchoolMode, periodGroups, semesterTitles).map((group) => (
-          <tbody key={group.term.id}>
+        {fumblesBySemester(data.terms, data.fumbles, highSchoolMode, periodGroups, semesterTitles).map((group) => {
+          const summary = fumbleSemesterSummary(group, data, highSchoolMode);
+          return <tbody key={group.term.id}>
             <tr className="fumble-semester-head">
-              <th colSpan={5 + (showScore ? 1 : 0)}>{group.term.name}</th>
+              <th scope="row">{group.term.name}</th>
+              <td className="mono">{fmtGpa(summary.actual)}</td>
+              <td className="mono">{fmtGpa(summary.adjusted)}</td>
+              <td />
+              {showScore ? <td className="mono fumble-delta-cell">{fmtScore(summary.scoreDelta)}</td> : null}
+              <td />
             </tr>
             {group.rows.map((f) => (
               <tr key={f.id}>
@@ -2113,8 +2141,8 @@ function FumblesPanel({ data, showScore, weightedGpa = false, fumbleCourse, setF
                 <td><button className="btn small danger" onClick={async () => apply(await api.deleteFumble(f.id))}>×</button></td>
               </tr>
             ))}
-          </tbody>
-        ))}
+          </tbody>;
+        })}
       </table>
       {data.fumbles?.length ? (
         <div className="fumble-adjusted">
@@ -2402,6 +2430,7 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
   const classBasis = useGpaBasis() === "classes";
   const showScore = useShowScore();
   const [data, setData] = useState(null);
+  const [loadedGradebook, setLoadedGradebook] = useState(null);
   const [view, setView] = useState("semester");
   const [summaryView, setSummaryView] = useState("grade");
   const [minCredits, setMinCredits] = useState(String(minCreditsValue || "1"));
@@ -2409,7 +2438,6 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
   const [desc, setDesc] = useState(false);
   const [fumbleCourse, setFumbleCourse] = useState("");
   const [fumbleGp, setFumbleGp] = useState("4.333");
-  const [guessDraft, setGuessDraft] = useState({});
   const [openTerms, setOpenTerms] = useState({});
   const courseHref = (course) => {
     const params = new URLSearchParams({ gradebook: gradebookId });
@@ -2422,9 +2450,7 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
     if (semesterId != null) params.set("term", String(semesterId));
     return `/courses?${params.toString()}`;
   };
-  const [showAllGuessLetters, setShowAllGuessLetters] = useState(false);
   const namedCourses = classType === "named";
-  const guessSeeded = useRef(false);
   const remainingSave = useRef(Promise.resolve());
   const activeGradebook = useRef(gradebookId);
   activeGradebook.current = gradebookId;
@@ -2719,7 +2745,10 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
       ...(semesterIds ? { semester_ids: semesterIds } : {}),
       ...(gradebookId && gradebookId !== "default" ? { gradebook_id: gradebookId } : {}),
     });
-    if (activeGradebook.current === requestGradebook) setData(next);
+    if (activeGradebook.current === requestGradebook) {
+      setData(next);
+      setLoadedGradebook(requestGradebook);
+    }
   }
 
   async function apply() {
@@ -2753,39 +2782,6 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
     }
   }, [data, fumbleGp]);
 
-  // Saved guesses live on the server; seed the draft once so edits merge instead of wiping them.
-  useEffect(() => {
-    const grid = data?.future_guess?.grid;
-    if (guessSeeded.current || !grid) return;
-    guessSeeded.current = true;
-    if (weightedGpa && grid.weighted) {
-      const weighted = Object.fromEntries(
-        Object.entries(grid.weighted).map(([tagId, letters]) => [
-          tagId,
-          Object.fromEntries(Object.entries(letters || {}).filter(([, count]) => Number(count))),
-        ])
-      );
-      setGuessDraft({ weighted });
-      return;
-    }
-    if (weightedGpa) {
-      const legacy = grid["1"] || {};
-      if (Object.keys(legacy).some((letter) => Number(legacy[letter]))) {
-        setGuessDraft({
-          weighted: {
-            unweighted: Object.fromEntries(Object.entries(legacy).filter(([, count]) => Number(count))),
-          },
-        });
-      }
-      return;
-    }
-    const seeded = {};
-    for (const [credits, counts] of Object.entries(grid)) {
-      const used = Object.fromEntries(Object.entries(counts).filter(([, count]) => Number(count)));
-      if (Object.keys(used).length) seeded[credits] = used;
-    }
-    setGuessDraft(seeded);
-  }, [data, weightedGpa]);
 
   useEffect(() => {
     if (!data?.terms) return;
@@ -2962,65 +2958,11 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
     }
   }
 
-  if (!data) return <p className="muted">Loading…</p>;
+  if (!data || loadedGradebook !== gradebookId) return <p className="muted">Loading…</p>;
 
   const letters = lettersFromScale(data.default_scale);
   const targetGradePoints = new Map((data.default_scale || []).map((row) => [row.letter, row.quality_points]));
   const isHighSchool = data.gradebook_type === "high_school";
-  const futureGuessWeights = weightedGpa
-    ? (data.gpa_weight_tags || []).map((tag) => ({
-      ...tag,
-      label: tag.id === "unweighted" ? "CP" : tag.name,
-    }))
-    : [];
-  const weightedGuessMode = futureGuessWeights.length > 1;
-  const plannedCourses = letters.reduce(
-    (sum, letter) => sum + (Number(guessValue(letter)) || 0),
-    0
-  );
-  // Planning usually only touches the top letters, so hide the long tail until it is used.
-  const visibleGuessLetters = showAllGuessLetters
-    ? letters
-    : letters.filter((letter, index) => index < 6 || Number(guessValue(letter)));
-
-  function guessValue(letter) {
-    if (weightedGuessMode) {
-      return futureGuessWeights.reduce(
-        (sum, tag) => sum + (Number(guessDraft.weighted?.[tag.id]?.[letter]) || 0),
-        0
-      ) || "";
-    }
-    if (guessDraft["1"]?.[letter] !== undefined) return guessDraft["1"][letter];
-    return CREDITS.reduce((sum, ch) => sum + ch * (Number(guessDraft[ch]?.[letter] ?? guessDraft[String(ch)]?.[letter]) || 0), 0) || "";
-  }
-
-  function guessWeightValue(tagId, letter) {
-    return fmtGuessCount(guessDraft.weighted?.[tagId]?.[letter] ?? "");
-  }
-
-  async function commitGuess(tagId, letter, value) {
-    if (weightedGuessMode) {
-      const next = { ...(data?.future_guess?.grid || {}), ...guessDraft };
-      next.weighted = { ...(next.weighted || {}) };
-      next.weighted[tagId] = { ...(next.weighted[tagId] || {}) };
-      next.weighted[tagId][letter] = Number(value) || 0;
-      setGuessDraft(next);
-      await apply(await api.patchSettings({ future_guess: next }));
-      return;
-    }
-    const next = { ...(data?.future_guess?.grid || {}), ...guessDraft };
-    next["1"] = { ...(next["1"] || {}) };
-    next["1"][letter] = Number(value) || 0;
-    for (const ch of CREDITS.slice(1)) delete next[String(ch)];
-    setGuessDraft(next);
-    await apply(await api.patchSettings({ future_guess: next }));
-  }
-
-  async function clearGuess() {
-    setGuessDraft({});
-    await apply(await api.patchSettings({ future_guess: {} }));
-  }
-
   function toggleTerm(id) {
     setOpenTerms((prev) => ({ ...prev, [id]: !prev[id] }));
   }
@@ -3425,140 +3367,18 @@ export default function GpaDashboard({ onChange, classLabels = [], courseLabels 
           </section>
         ) : null}
 
-        <section className="panel term-accordion future-guess-panel" style={{ marginTop: 16 }}>
-        <div className="term-accordion-head">
-          <div>
-            <h2 className="term-accordion-title">
-              Future guess
-            </h2>
-            <p className="term-accordion-meta">
-            {highSchoolMode
-              ? "Enter as units, so a full year class is 1, half year class .5, etc."
-              : `How many remaining courses at each letter and ${creditTerms.singular} load.`}
-            </p>
-          </div>
-        </div>
-        <div className="guess-body">
-            <div className="guess-toolbar">
-              <div className="row">
-                {letters.length > visibleGuessLetters.length || showAllGuessLetters ? (
-                  <button className="btn small" type="button" onClick={() => setShowAllGuessLetters((v) => !v)}>
-                    {showAllGuessLetters ? "Show top letters" : "Show all letters"}
-                  </button>
-                ) : null}
-                <button className="btn small" type="button" disabled={!plannedCourses} onClick={clearGuess}>
-                  Clear
-                </button>
-              </div>
-            </div>
-            <div className="table-wrap">
-              <table className={`guess-grid ${weightedGuessMode ? "guess-grid-weighted" : ""}`}>
-                <thead>
-                  <tr>
-                    <th>Letter</th>
-                    {weightedGuessMode
-                      ? futureGuessWeights.map((tag) => <th key={tag.id}>{tag.label}</th>)
-                      : <th>{creditTerms.label}</th>}
-                  </tr>
-                </thead>
-                <tbody>
-                  {visibleGuessLetters.map((letter) => {
-                    const credits = Number(guessValue(letter)) || 0;
-                    return (
-                      <tr key={letter} className={credits ? "has-plan" : ""}>
-                        <td>
-                          <span className={`letter ${letterClass(letter)}`}>{letter}</span>
-                        </td>
-                        {weightedGuessMode
-                          ? futureGuessWeights.map((tag) => (
-                              <td key={tag.id}>
-                                <input
-                                  className={`input guess-cell ${Number(guessWeightValue(tag.id, letter)) ? "filled" : ""}`}
-                                  type="number"
-                                  inputMode="decimal"
-                                  min="0"
-                                  step="any"
-                                  placeholder="0"
-                                  aria-label={`${letter} ${tag.label}`}
-                                  value={fmtGuessCount(guessWeightValue(tag.id, letter))}
-                                  onChange={(e) =>
-                                    setGuessDraft({
-                                      ...guessDraft,
-                                      weighted: {
-                                        ...(guessDraft.weighted || {}),
-                                        [tag.id]: { ...(guessDraft.weighted?.[tag.id] || {}), [letter]: e.target.value },
-                                      },
-                                    })
-                                  }
-                                  onBlur={(e) => commitGuess(tag.id, letter, e.target.value)}
-                                />
-                              </td>
-                            ))
-                          : (
-                            <td>
-                              <input
-                                className={`input guess-cell ${Number(guessValue(letter)) ? "filled" : ""}`}
-                                type="number"
-                                inputMode="decimal"
-                                min="0"
-                                step="any"
-                                placeholder="0"
-                                aria-label={`${letter} ${creditTerms.plural}`}
-                                value={fmtGuessCount(guessValue(letter))}
-                                onChange={(e) =>
-                                  setGuessDraft({
-                                    ...guessDraft,
-                                    "1": { ...(guessDraft["1"] || {}), [letter]: e.target.value },
-                                  })
-                                }
-                                onBlur={(e) => commitGuess(null, letter, e.target.value)}
-                              />
-                            </td>
-                          )}
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            <div className="fumble-adjusted future-guess-adjusted">
-              <div className="fumble-adjusted-grid with-score-delta">
-                <div />
-                <div className="fumble-adjusted-heading">Actual</div>
-                <div className="fumble-adjusted-heading">Δ</div>
-                <div className="fumble-adjusted-heading">Adjusted</div>
-                {showScore ? (
-                  <>
-                    <div className="fumble-adjusted-row-label">Score</div>
-                    <div className="mono"><SignedValue value={data.overall_score} /></div>
-                    <div className={`mono ${scoreClass(data.future_guess.delta_score)}`}>
-                      <SignedValue value={data.future_guess.delta_score} compact />
-                    </div>
-                    <div className={`mono ${scoreClass(data.future_guess.adjusted_score)}`}>
-                      <SignedValue value={data.future_guess.adjusted_score} />
-                    </div>
-                  </>
-                ) : null}
-                <div className="fumble-adjusted-row-label">{highSchoolMode ? "Units" : creditTerms.label}</div>
-                <div className="mono">{fmtGuessCount(data.gpa_credits)}</div>
-                <div className="mono">{Number(data.future_guess.extra_credits) > 0 ? fmtGuessCount(data.future_guess.extra_credits) : "—"}</div>
-                <div className="mono">{data.future_guess.adjusted_credits == null ? "—" : fmtGuessCount(data.future_guess.adjusted_credits)}</div>
-                <div className="fumble-adjusted-row-label">GPA</div>
-                <div className="mono">{fmtGpa(data.overall_gpa)}</div>
-                <div />
-                <div className="mono">{fmtGpa(data.future_guess.adjusted_gpa)}</div>
-                {weightedGpa && data.weighted_overall_gpa != null ? (
-                  <>
-                    <div className="fumble-adjusted-row-label">WGPA</div>
-                    <div className="mono">{fmtGpa(data.weighted_overall_gpa)}</div>
-                    <div />
-                    <div className="mono">{fmtGpa(data.future_guess.adjusted_wgpa)}</div>
-                  </>
-                ) : null}
-              </div>
-            </div>
-        </div>
-        </section>
+        <FutureGuessPanel
+          key={gradebookId}
+          data={data}
+          gradebookId={gradebookId}
+          letters={letters}
+          creditTerms={creditTerms}
+          highSchoolMode={highSchoolMode}
+          weightedGpa={weightedGpa}
+          showScore={showScore}
+          apply={apply}
+          SignedValue={SignedValue}
+        />
       </div>
     </>
   );

@@ -610,6 +610,12 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
 
   async function clearSemesterOverrides() {
     if (!current || clearingOverrides) return;
+    if (speculationMode) {
+      for (const course of courses) {
+        if (course.gp_override != null || course.pass_fail_override != null) setOverride(course.id, "");
+      }
+      return;
+    }
     setClearingOverrides(true);
     try {
       await api.clearSemesterOverrides(current.id);
@@ -871,7 +877,7 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
   const classesChanged = hasScenario && gradedCourses.length !== savedCourses.filter((course) => course.quality_points != null && course.gp_override !== -1).length;
 
   return (
-    <div className={speculationMode ? "semester-speculation-mode" : undefined} onKeyDownCapture={(event) => { if (speculationMode && event.key !== "Tab" && event.key !== "Escape" && event.target.matches("button, input, select, textarea") && !event.target.matches("select.override-select, .speculation-changes-button, .flag-summary-button")) event.preventDefault(); }} onPasteCapture={(event) => { if (speculationMode && !event.target.matches("select.override-select")) event.preventDefault(); }}>
+    <div className={speculationMode ? "semester-speculation-mode" : undefined} onKeyDownCapture={(event) => { if (speculationMode && event.key !== "Tab" && event.key !== "Escape" && event.target.matches("button, input, select, textarea") && !event.target.matches("select.override-select, .clear-semester-overrides, .speculation-changes-button, .flag-summary-button")) event.preventDefault(); }} onPasteCapture={(event) => { if (speculationMode && !event.target.matches("select.override-select")) event.preventDefault(); }}>
       <div className="topbar semester-topbar">
         <div>
           <div className="gradebook-title-row">
@@ -1080,7 +1086,7 @@ export default function CourseList({ semesters, academicPeriods = [], onChange, 
                     </button>
                   </th>
                 ))}
-                {!isHighSchool || speculationMode ? <th><span className="course-list-header-label">Override</span> {!speculationMode && courses.some((course) => course.gp_override != null || course.pass_fail_override != null) && <button type="button" className="clear-semester-overrides" aria-label="Clear all overrides in this semester" title="Clear all overrides in this semester" disabled={clearingOverrides} onClick={clearSemesterOverrides}>×</button>}</th> : null}
+                {!isHighSchool || speculationMode ? <th><span className="course-list-header-label">Override</span> {courses.some((course) => course.gp_override != null || course.pass_fail_override != null) && <button type="button" className="clear-semester-overrides" aria-label="Clear all overrides in this semester" title="Clear all overrides in this semester" disabled={clearingOverrides} onClick={clearSemesterOverrides}>×</button>}</th> : null}
                 <th />
               </tr>
             </thead>

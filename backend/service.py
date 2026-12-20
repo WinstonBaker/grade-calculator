@@ -2018,9 +2018,61 @@ def _grade_distribution(
     return distribution
 
 
-def _future_guess_summary(
+def _guess_number(value) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return number if math.isfinite(number) and number > 0 else 0.0
+
+
+def _future_class_plan(raw_groups, gpa_basis: str, weight_tags: list[dict]):
+    """Normalize saved class rows and translate each graded row to the planning grid."""
+    groups = []
+    counts: dict[float, dict[str, float]] = {}
+    weighted_counts: dict[str, dict[str, float]] = {}
+    tag_ids = {str(tag["id"]) for tag in weight_tags}
+    for group_index, raw_group in enumerate(raw_groups if isinstance(raw_groups, list) else []):
+        if not isinstance(raw_group, dict):
+            continue
+        group_id = str(raw_group.get("id") or f"group-{group_index}")
+        group = {
+            "id": group_id,
+            "label": str(raw_group.get("label") or ""),
+            "collapsed": bool(raw_group.get("collapsed", False)),
+            "classes": [],
+        }
+        rows = raw_group.get("classes")
+        for row_index, raw_row in enumerate(rows if isinstance(rows, list) else []):
+            if not isinstance(raw_row, dict):
+                continue
+            raw_credits = raw_row.get("credits")
+            credits = _guess_number(raw_credits)
+            letter = str(raw_row.get("letter") or "")
+            weight_tag = str(raw_row.get("weight_tag") or "unweighted")
+            if weight_tag not in tag_ids:
+                weight_tag = "unweighted"
+            group["classes"].append({
+                "id": str(raw_row.get("id") or f"{group_id}-class-{row_index}"),
+                "label": str(raw_row.get("label") or ""),
+                "credits": credits if raw_credits not in (None, "") else None,
+                "letter": letter,
+                "weight_tag": weight_tag,
+            })
+            if credits <= 0 or not letter:
+                continue
+            letters = counts.setdefault(credits, {})
+            letters[letter] = letters.get(letter, 0.0) + 1.0
+            units = 1.0 if gpa_basis == "classes" else credits
+            weighted_letters = weighted_counts.setdefault(weight_tag, {})
+            weighted_letters[letter] = weighted_letters.get(letter, 0.0) + units
+        groups.append(group)
+    return groups, counts, weighted_counts
+
+
+def _calculate_future_guess(
     settings: Settings,
-    default_rows: list[tuple[str, float, float]],
+    scale_rows: list[ScaleRow],
     gpa_basis: str,
     gpa_credits: float,
     gpa_current_points: float,
@@ -2029,51 +2081,9 @@ def _future_guess_summary(
     weighted_current_points: float,
     weight_tags: list[dict],
     target_gp: float,
+    guess_counts: dict[float, dict[str, float]],
+    weighted_counts: dict[str, dict[str, float]],
 ) -> dict:
-    try:
-        guess_raw = json.loads(settings.future_guess_json or "{}")
-    except json.JSONDecodeError:
-        guess_raw = {}
-    if not isinstance(guess_raw, dict):
-        guess_raw = {}
-
-    counts: dict[float, dict[str, float]] = {}
-    for credits, letters in guess_raw.items():
-        if credits == "weighted" or not isinstance(letters, dict):
-            continue
-        try:
-            numeric_credit = float(credits)
-            credit_key = (
-                int(numeric_credit) if numeric_credit.is_integer() else numeric_credit
-            )
-        except (TypeError, ValueError):
-            continue
-        counts[credit_key] = {
-            str(letter): float(count) for letter, count in letters.items()
-        }
-
-    weighted_counts = {}
-    raw_weighted_counts = guess_raw.get("weighted")
-    if isinstance(raw_weighted_counts, dict):
-        weighted_counts = {
-            str(tag_id): {
-                str(letter): float(count)
-                for letter, count in (letters or {}).items()
-            }
-            for tag_id, letters in raw_weighted_counts.items()
-            if isinstance(letters, dict)
-        }
-
-    scale_rows = scale_rows_from_tuples(default_rows)
-    guess_counts = counts
-    if weighted_counts:
-        # Weighted planning still adds one class to the unweighted GPA for
-        # every entered cell; its label only changes the WGPA calculation.
-        guess_counts = {1: {}}
-        for letters in weighted_counts.values():
-            for letter, count in letters.items():
-                guess_counts[1][letter] = guess_counts[1].get(letter, 0) + count
-
     delta, extra, _ = future_guess_delta(
         guess_counts,
         scale_rows,
@@ -2131,13 +2141,80 @@ def _future_guess_summary(
             )
 
     return {
-        "grid": {"weighted": weighted_counts} if weighted_counts else counts,
         "delta_score": delta,
         "extra_credits": extra,
         "adjusted_credits": adjusted_credits,
         "adjusted_score": adjusted_score,
         "adjusted_gpa": adjusted_gpa,
         "adjusted_wgpa": adjusted_wgpa,
+    }
+
+
+
+def _future_guess_summary(
+    settings: Settings,
+    default_rows: list[tuple[str, float, float]],
+    gpa_basis: str,
+    gpa_credits: float,
+    gpa_current_points: float,
+    overall_score: float,
+    weighted_current_units: float,
+    weighted_current_points: float,
+    weight_tags: list[dict],
+    target_gp: float,
+) -> dict:
+    try:
+        guess_raw = json.loads(settings.future_guess_json or "{}")
+    except json.JSONDecodeError:
+        guess_raw = {}
+    if not isinstance(guess_raw, dict):
+        guess_raw = {}
+
+    # Keep the existing numeric/weighted credit grid as-is. Extra planning
+    # metadata lives beside it in the same gradebook-scoped JSON setting.
+    counts: dict[float, dict[str, float]] = {}
+    for credits, letters in guess_raw.items():
+        if credits == "weighted" or not isinstance(letters, dict):
+            continue
+        numeric_credit = _guess_number(credits)
+        if numeric_credit <= 0:
+            continue
+        credit_key = int(numeric_credit) if numeric_credit.is_integer() else numeric_credit
+        counts[credit_key] = {str(letter): _guess_number(count) for letter, count in letters.items()}
+
+    weighted_counts = {}
+    raw_weighted_counts = guess_raw.get("weighted")
+    if isinstance(raw_weighted_counts, dict):
+        weighted_counts = {
+            str(tag_id): {str(letter): _guess_number(count) for letter, count in letters.items()}
+            for tag_id, letters in raw_weighted_counts.items()
+            if isinstance(letters, dict)
+        }
+
+    guess_counts = counts
+    if weighted_counts:
+        guess_counts = {1: {}}
+        for letters in weighted_counts.values():
+            for letter, count in letters.items():
+                guess_counts[1][letter] = guess_counts[1].get(letter, 0) + count
+
+    scale_rows = scale_rows_from_tuples(default_rows)
+    groups, class_counts, weighted_class_counts = _future_class_plan(
+        guess_raw.get("class_groups"), gpa_basis, weight_tags
+    )
+    common = (settings, scale_rows, gpa_basis, gpa_credits, gpa_current_points,
+              overall_score, weighted_current_units, weighted_current_points, weight_tags, target_gp)
+    credit_summary = _calculate_future_guess(*common, guess_counts, weighted_counts)
+    class_summary = _calculate_future_guess(*common, class_counts, weighted_class_counts)
+    mode = "class" if guess_raw.get("mode") == "class" else "credit"
+    # The top-level adjusted values are always for one mode, never their sum.
+    return {
+        "grid": {**counts, **({"weighted": weighted_counts} if weighted_counts else {})},
+        "mode": mode,
+        "class_groups": groups,
+        "credit_summary": credit_summary,
+        "class_summary": class_summary,
+        **(class_summary if mode == "class" else credit_summary),
     }
 
 
